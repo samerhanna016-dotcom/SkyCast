@@ -1,0 +1,192 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Geolocation } from '@capacitor/geolocation'
+import { LocalNotifications } from '@capacitor/local-notifications'
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet'
+import L from 'leaflet'
+import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, Waves, CloudRain, RefreshCw, ExternalLink, Search, X, Bell, AlertTriangle } from 'lucide-react'
+
+type Weather = {
+  latitude:number; longitude:number; timezone:string; current:{temperature_2m:number; apparent_temperature:number; relative_humidity_2m:number; precipitation:number; weather_code:number; wind_speed_10m:number; wind_direction_10m:number; pressure_msl:number; is_day:number};
+  hourly:{time:string[];temperature_2m:number[];precipitation_probability:number[];weather_code:number[];wind_speed_10m:number[];wind_direction_10m:number[];relative_humidity_2m:number[];uv_index:number[]};
+  daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
+}
+type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
+const weatherUrl = (lat:number, lon:number) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl,is_day&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5&timezone=auto`
+const airUrl = (lat:number, lon:number) => `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto`
+const weatherLabel = (code:number) => code===0?'سماء صافية':code<=3?'غائم جزئياً':code<=48?'ضباب':code<=57?'رذاذ':code<=67?'مطر':code<=77?'ثلوج':code<=82?'زخات مطر':code<=86?'زخات ثلج':'عواصف رعدية'
+const iconFor = (code:number) => code===0?'☀️':code<=3?'⛅':code<=48?'🌫️':code<=67?'🌧️':code<=77?'❄️':code<=82?'🌦️':'⛈️'
+const dateLabel = (s:string) => new Date(s+'T12:00:00').toLocaleDateString('ar',{weekday:'long',day:'numeric',month:'short'})
+const hourLabel = (s:string) => new Date(s).toLocaleTimeString('ar',{hour:'numeric'})
+const compass = (deg:number) => ['شمال','شمال شرق','شرق','جنوب شرق','جنوب','جنوب غرب','غرب','شمال غرب'][Math.round(deg/45)%8]
+const icon = new L.Icon({iconUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',iconRetinaUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',shadowUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',iconSize:[25,41],iconAnchor:[12,41]})
+
+function MapRecenter({center}:{center:[number,number]}) { const map=useMap(); useEffect(()=>{map.setView(center,map.getZoom())},[center,map]); return null }
+
+
+async function scheduleWeatherAlerts(weather: Weather, placeName: string) {
+  const isNative = (window as any).Capacitor?.isNativePlatform?.()
+  if (!isNative) return 'تنبيهات الخلفية متاحة في نسخة Android فقط.'
+  try {
+    let permission = await LocalNotifications.checkPermissions()
+    if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions()
+    if (permission.display !== 'granted') return 'لم يتم منح إذن الإشعارات.'
+    await LocalNotifications.createChannel({
+      id: 'skycast-weather-alerts',
+      name: 'تنبيهات الطقس',
+      description: 'تحذيرات الرياح والعواصف والأمطار الشديدة',
+      importance: 5,
+      vibration: true
+    })
+    const now = Date.now()
+    const alerts: {id:number; title:string; body:string; at:Date}[] = []
+    const h = weather.hourly
+    for (let i = 0; i < h.time.length; i++) {
+      const at = new Date(h.time[i])
+      if (at.getTime() <= now || at.getTime() > now + 24*60*60*1000) continue
+      const wind = h.wind_speed_10m[i] ?? 0
+      const code = h.weather_code[i] ?? 0
+      const rain = h.precipitation_probability[i] ?? 0
+      let title = ''
+      let body = ''
+      if (code >= 95) {
+        title = 'SkyCast · تحذير عواصف رعدية'
+        body = `متوقع نشاط رعدي في ${placeName} حوالي ${hourLabel(h.time[i])}. تابع التحديثات واتخذ الاحتياطات.`
+      } else if (wind >= 50) {
+        title = 'SkyCast · تحذير رياح قوية'
+        body = `متوقع رياح بسرعة ${Math.round(wind)} كم/س في ${placeName} حوالي ${hourLabel(h.time[i])}.`
+      } else if (rain >= 85 && code >= 51) {
+        title = 'SkyCast · احتمال أمطار مرتفع'
+        body = `احتمال الهطول ${Math.round(rain)}% في ${placeName} حوالي ${hourLabel(h.time[i])}.`
+      }
+      if (title) alerts.push({id: 41000 + i, title, body, at})
+    }
+    await LocalNotifications.cancel({ notifications: (await LocalNotifications.getPending()).notifications.filter(n => n.id >= 41000 && n.id < 42000) })
+    if (alerts.length) {
+      await LocalNotifications.schedule({ notifications: alerts.map(a => ({
+        id: a.id, title: a.title, body: a.body, schedule: { at: a.at },
+        channelId: 'skycast-weather-alerts', smallIcon: 'ic_stat_icon_config_sample'
+      })) })
+    }
+    return alerts.length
+      ? `تمت جدولة ${alerts.length} تنبيه خلال الـ24 ساعة القادمة. يلزم تحديث الطقس لإعادة جدولة أي تغيّر جديد.`
+      : 'لا توجد حالياً تحذيرات تتجاوز حدود التنبيه خلال الـ24 ساعة القادمة.'
+  } catch (e) {
+    return 'تعذّر إعداد التنبيهات. تأكد من أذونات الإشعارات ثم أعد المحاولة.'
+  }
+}
+
+export default function App(){
+  const [place,setPlace]=useState('موقعي الحالي')
+  const [query,setQuery]=useState('')
+  const [coords,setCoords]=useState<[number,number]>([33.5138,36.2765])
+  const [data,setData]=useState<Weather|null>(null)
+  const [air,setAir]=useState<Air|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const [selectedDay,setSelectedDay]=useState(0)
+  const [detail,setDetail]=useState<string|null>(null)
+  const [selectedHour,setSelectedHour]=useState<number|null>(null)
+  const [showSearch,setShowSearch]=useState(false)
+  const [mapLayer,setMapLayer]=useState('rain')
+  const [mapTime,setMapTime]=useState('20261219-1200z')
+  const [notice,setNotice]=useState('')
+
+  async function load(lat:number,lon:number,name?:string){
+    setLoading(true);setError('')
+    try{
+      const [w,a]=await Promise.all([fetch(weatherUrl(lat,lon)).then(r=>{if(!r.ok)throw new Error('تعذر جلب بيانات الطقس');return r.json()}),fetch(airUrl(lat,lon)).then(r=>r.ok?r.json():null)])
+      setData(w);setAir(a);setCoords([lat,lon]);if(name)setPlace(name)
+    }catch(e){setError('ما قدرنا نجيب البيانات حالياً. تأكد من اتصال الإنترنت وحاول مرة ثانية.')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{load(coords[0],coords[1],'دمشق')},[])
+  async function locate(){
+    try{
+      let p
+      if((window as any).Capacitor?.isNativePlatform?.()) p=await Geolocation.getCurrentPosition({enableHighAccuracy:true,timeout:15000})
+      else { const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000}));p={coords:pos.coords} }
+      await load(p.coords.latitude,p.coords.longitude,'موقعي الحالي')
+    }catch{setError('لم نتمكن من تحديد موقعك. فعّل إذن الموقع من إعدادات الجهاز.')}
+  }
+  async function searchCity(){
+    if(!query.trim())return
+    try{
+      const r=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=ar&format=json`)
+      const j=await r.json();if(!j.results?.length){setError('ما لقينا هالمدينة. جرّب اسم تاني.');return}
+      const c=j.results[0];await load(c.latitude,c.longitude,[c.name,c.country].filter(Boolean).join('، '));setShowSearch(false);setQuery('')
+    }catch{setError('تعذر البحث عن المدينة حالياً.')}
+  }
+  const current=data?.current
+  const hourly=data?.hourly
+  const daily=data?.daily
+  const dayHours=useMemo(()=>{
+    if(!hourly||!daily)return []
+    const date=daily.time[selectedDay]
+    return hourly.time.map((t,i)=>({t,i})).filter(x=>x.t.slice(0,10)===date)
+  },[hourly,daily,selectedDay])
+  const chartMin=Math.min(...dayHours.map(x=>hourly?.temperature_2m[x.i]??0),0)-2
+  const chartMax=Math.max(...dayHours.map(x=>hourly?.temperature_2m[x.i]??0),0)+2
+  const chartPoints=dayHours.map((x)=>({x:30+Number(x.t.slice(11,13))*48,y:190-((hourly?.temperature_2m[x.i]??0)-chartMin)/(chartMax-chartMin||1)*135,temp:Math.round(hourly?.temperature_2m[x.i]??0),rain:Math.round(hourly?.precipitation_probability[x.i]??0)}))
+  const chartLine=chartPoints.map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' ')
+  const tiles=[
+    {key:'air',title:'جودة الهواء',value:air?.current?.european_aqi!=null?`AQI ${Math.round(air.current.european_aqi)}`:'—',sub:'مؤشر جودة الهواء',icon:Leaf,desc:`الجسيمات الدقيقة PM2.5: ${air?.current?.pm2_5?.toFixed(1)??'—'} µg/m³ · PM10: ${air?.current?.pm10?.toFixed(1)??'—'} µg/m³`},
+    {key:'wind',title:'سرعة الرياح',value:`${Math.round(current?.wind_speed_10m??0)} كم/س`,sub:compass(current?.wind_direction_10m??0),icon:Wind,desc:`اتجاه الرياح ${compass(current?.wind_direction_10m??0)}، بسرعة ${Math.round(current?.wind_speed_10m??0)} كم/س.`},
+    {key:'humidity',title:'الرطوبة',value:`${Math.round(current?.relative_humidity_2m??0)}%`,sub:'الرطوبة النسبية',icon:Droplets,desc:`نسبة الرطوبة الحالية ${Math.round(current?.relative_humidity_2m??0)} بالمئة.`},
+    {key:'feels',title:'المحسوسة',value:`${Math.round(current?.apparent_temperature??0)}°`,sub:'درجة الحرارة المحسوسة',icon:Thermometer,desc:`درجة الحرارة التي يشعر بها الجسم ${Math.round(current?.apparent_temperature??0)} درجة.`},
+    {key:'uv',title:'الأشعة فوق البنفسجية',value:`${(daily?.uv_index_max?.[0]??0).toFixed(1)}`,sub:'مؤشر UV اليوم',icon:Sun,desc:`أعلى مؤشر UV متوقع اليوم ${(daily?.uv_index_max?.[0]??0).toFixed(1)}.`},
+    {key:'pressure',title:'الضغط الجوي',value:`${Math.round(current?.pressure_msl??0)} hPa`,sub:'ضغط سطح البحر',icon:Gauge,desc:`الضغط الجوي الحالي ${Math.round(current?.pressure_msl??0)} هيكتوباسكال.`}
+  ]
+  const sunriseMs=daily?.sunrise?.[0]?new Date(daily.sunrise[0]).getTime():0
+  const sunsetMs=daily?.sunset?.[0]?new Date(daily.sunset[0]).getTime():0
+  const sunProgress=sunriseMs&&sunsetMs?Math.max(0,Math.min(1,(Date.now()-sunriseMs)/(sunsetMs-sunriseMs))):0.5
+  const sunX=18+304*sunProgress
+  const sunY=126-98*4*sunProgress*(1-sunProgress)
+  const severeHours=hourly?.time.map((t,i)=>({t,i})).filter(({i})=>(hourly!.wind_speed_10m[i]??0)>=50 || ((hourly!.weather_code[i]??0)>=95) || ((hourly!.precipitation_probability[i]??0)>=85 && (hourly!.weather_code[i]??0)>=51)) ?? []
+  const severeMessage=severeHours.length?`تنبيه جوي: متوقع ${severeHours.some(({i})=>(hourly!.weather_code[i]??0)>=95)?'عواصف رعدية':severeHours.some(({i})=>(hourly!.wind_speed_10m[i]??0)>=50)?'رياح قوية':'هطول غزير'} خلال ${hourLabel(severeHours[0].t)}.`:''
+  async function enableAlerts(){
+    if(!data){setNotice('انتظر حتى تكتمل بيانات الطقس ثم جرّب مرة ثانية.');return}
+    const result = await scheduleWeatherAlerts(data, place)
+    setNotice(typeof result === 'number' ? `تمت جدولة ${result} تنبيه خلال الـ24 ساعة القادمة.` : result)
+  }
+  const bg=current?.weather_code!=null?(current.weather_code===0?'sunny':current.weather_code<=3?'cloudy':current.weather_code<=67?'rainy':'stormy'):'cloudy'
+  return <main className={`app ${bg}`}>
+    <div className="ambient one"/><div className="ambient two"/>
+    <header className="topbar"><div><div className="eyebrow">SKYCAST WEATHER</div><h1>{place}</h1><p className="muted">توقعات دقيقة حولك</p></div><div className="head-actions"><button className="round" onClick={()=>setShowSearch(true)} aria-label="بحث"><Search/></button><button className="round" onClick={locate} aria-label="تحديد موقعي"><LocateFixed/></button><button className="round" onClick={()=>load(coords[0],coords[1],place)} aria-label="تحديث"><RefreshCw/></button></div></header>
+    {showSearch&&<div className="searchbar"><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCity()} placeholder="ابحث عن مدينة..."/><button onClick={searchCity}>بحث</button><button className="close" onClick={()=>setShowSearch(false)}><X/></button></div>}
+    {error&&<div className="error">{error}</div>}
+    <section className="alert-panel glass"><div className="alert-copy"><AlertTriangle size={19}/><div><b>{severeMessage?'تنبيه طقس محتمل':'التنبيهات الجوية'}</b><span>{severeMessage||'راقب توقعات الرياح والعواصف والأمطار الشديدة.'}</span></div></div><button onClick={enableAlerts}><Bell size={15}/> تفعيل الإشعارات</button>{notice&&<small>{notice}</small>}</section>
+    <section className="hero glass">
+      <div className="hero-top"><span className="pill"><MapPin size={14}/> {place}</span><span className="live-dot">مباشر</span></div>
+      <div className="hero-main"><div><div className="temperature">{Math.round(current?.temperature_2m??0)}<sup>°</sup></div><div className="condition">{weatherLabel(current?.weather_code??2)}</div><div className="feels">المحسوسة {Math.round(current?.apparent_temperature??0)}°</div></div><div className="weather-art" aria-hidden="true">{iconFor(current?.weather_code??2)}</div></div>
+      <div className="hero-bottom"><span>أعلى {Math.round(daily?.temperature_2m_max?.[0]??0)}°</span><span>أدنى {Math.round(daily?.temperature_2m_min?.[0]??0)}°</span><span>هطول {current?.precipitation??0} مم</span></div>
+    </section>
+    <section className="section">
+      <div className="section-title"><div><span className="eyebrow">التوقعات</span><h2>توقعات 5 أيام</h2></div><span className="muted small">اضغط على يوم للتفاصيل</span></div>
+      <div className="forecast glass">{daily?.time.map((d,i)=><button key={d} className={`day ${selectedDay===i?'active':''}`} onClick={()=>setSelectedDay(i)}><span>{i===0?'اليوم':dateLabel(d)}</span><b>{iconFor(daily.weather_code[i])}</b><strong>{Math.round(daily.temperature_2m_max[i])}°</strong><span className="muted">{Math.round(daily.temperature_2m_min[i])}°</span></button>)}</div>
+      <div className="chart-card glass"><div className="section-title"><div><h3>{dateLabel(daily?.time[selectedDay]??new Date().toISOString().slice(0,10))}</h3><p className="muted small">تطور الحرارة واحتمال الهطول خلال اليوم</p></div><span className="chart-badge">24 ساعة</span></div>
+        {dayHours.length>0?<><div className="chart-legend"><span><i className="legend-temp"/> الحرارة °C</span><span><i className="legend-rain"/> احتمال المطر %</span></div><div className="weather-graph-scroll"><svg className="weather-graph" viewBox="0 0 1200 235" role="img" aria-label="منحنى الحرارة وأعمدة احتمال المطر لكل ساعة"><defs><linearGradient id="tempFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#c7f477" stopOpacity=".32"/><stop offset="100%" stopColor="#c7f477" stopOpacity="0"/></linearGradient></defs>{[55,100,145,190].map(y=><line key={y} x1="0" x2="1200" y1={y} y2={y} stroke="#ffffff" strokeOpacity=".10" strokeDasharray="4 6"/>)}{chartPoints.map((p,i)=><g key={i}><rect x={p.x-9} y={190-p.rain*1.25} width="18" height={p.rain*1.25} rx="5" fill="#43c9ed" opacity=".72"/><text x={p.x} y={Math.max(42,184-p.rain*1.25)} textAnchor="middle" fontSize="10" fill="#a9eaff">{p.rain}%</text></g>)}{chartPoints.length>1&&<><path d={`${chartLine} L ${chartPoints[chartPoints.length-1].x} 200 L ${chartPoints[0].x} 200 Z`} fill="url(#tempFill)"/><path d={chartLine} fill="none" stroke="#c7f477" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></>}{chartPoints.map((p,i)=><g key={`t${i}`}><circle cx={p.x} cy={p.y} r="3.5" fill="#e7ffad" stroke="#203b54" strokeWidth="2"/><text x={p.x} y={p.y-12} textAnchor="middle" fontSize="11" fill="#f5ffdf">{p.temp}°</text><text x={p.x} y="222" textAnchor="middle" fontSize="10" fill="#c4d8eb">{hourLabel(dayHours[i].t)}</text></g>)}</svg></div>
+        <div className="hourly-strip">{dayHours.map((x)=>{const rain=Math.round(hourly!.precipitation_probability[x.i]??0);return <button key={x.t} className={`hour-chip ${selectedHour===x.i?'chosen':''}`} onClick={()=>setSelectedHour(x.i)}><span>{hourLabel(x.t)}</span><b>{iconFor(hourly!.weather_code[x.i])}</b><strong>{Math.round(hourly!.temperature_2m[x.i])}°</strong><em><CloudRain size={12}/>{rain}%</em><small><Wind size={11}/> {Math.round(hourly!.wind_speed_10m[x.i])} كم/س</small></button>})}</div>
+        {selectedHour!==null&&hourly&&<div className="hour-detail"><div><b>تفاصيل الساعة {hourLabel(hourly.time[selectedHour])}</b><span>{weatherLabel(hourly.weather_code[selectedHour])}</span></div><strong>{Math.round(hourly.temperature_2m[selectedHour])}°</strong><span className="rain-prob"><CloudRain size={14}/> احتمال المطر {Math.round(hourly.precipitation_probability[selectedHour]??0)}%</span><span><Wind size={14}/> {Math.round(hourly.wind_speed_10m[selectedHour])} كم/س · {compass(hourly.wind_direction_10m?.[selectedHour]??0)}</span></div>}</>:<p className="muted">يتم تحميل الرسم البياني...</p>}</div>
+    </section>
+    <section className="section">
+      <div className="section-title"><div><span className="eyebrow">تفاصيل مباشرة</span><h2>تفاصيل الطقس</h2></div></div>
+      <div className="metric-grid">{tiles.map(t=><button className="metric glass" key={t.key} onClick={()=>setDetail(t.key)}><div className="metric-head"><span>{t.title}</span><t.icon size={20}/></div><strong>{t.value}</strong><small>{t.sub}</small><div className="metric-arc"><span/></div></button>)}</div>
+    </section>
+    <section className="section">
+      <div className="section-title"><div><span className="eyebrow">الشمس والبحر</span><h2>الشروق والغروب والمد والجزر</h2></div></div>
+      <div className="sun-arc-card glass"><div className="sun-arc-head"><span><Sunrise size={16}/> {daily?.sunrise?.[0]?new Date(daily.sunrise[0]).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'—'}</span><b>مسار الشمس اليوم</b><span>{daily?.sunset?.[0]?new Date(daily.sunset[0]).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'—'} <Sunset size={16}/></span></div><svg viewBox="0 0 340 150" className="sun-arc" role="img" aria-label="قوس مسار الشمس بين الشروق والغروب"><path d="M 18 126 Q 170 -70 322 126" fill="none" stroke="#f6d48b" strokeWidth="2" strokeDasharray="5 5"/><path d="M 18 126 Q 170 -70 322 126 L 18 126" fill="url(#sunArea)" opacity=".15"/><defs><linearGradient id="sunArea" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ffd477"/><stop offset="1" stopColor="#ffd477" stopOpacity="0"/></linearGradient></defs><path d="M 18 126 H 322" stroke="#ffffff55"/><circle cx={sunX} cy={sunY} r="12" fill="#ffd477" stroke="#fff1bd" strokeWidth="3"/><g fill="#d5e4f2" fontSize="9"><text x="18" y="142">شروق</text><text x="322" y="142" textAnchor="end">غروب</text><text x="170" y="10" textAnchor="middle">الظهر</text></g></svg><p>المسار التقريبي للشمس خلال النهار</p></div>
+      <div className="tide-card glass"><div className="metric-head"><span>المد والجزر</span><Waves/></div><p>بيانات المد والجزر تعتمد على موقع ساحلي وتوفر مصدر بحري متخصص. الموقع الحالي قد يكون بعيداً عن الساحل.</p><small>لا تتوفر قراءة موثوقة للمد والجزر من مصدر الطقس الحالي.</small></div>
+    </section>
+    <section className="section">
+      <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><ExternalLink size={18}/></div>
+      <div className="map-controls glass"><select value={mapLayer} onChange={e=>setMapLayer(e.target.value)}><option value="rain">الهطول والأمطار</option><option value="clouds">السحب</option><option value="wind">الرياح</option><option value="temp">الحرارة</option></select><select value={mapTime} onChange={e=>setMapTime(e.target.value)}><option value="20261219-1200z">19 ديسمبر 2026 · 12:00 UTC</option><option value="20261220-1200z">20 ديسمبر 2026 · 12:00 UTC</option></select></div>
+      <div className="map-wrap glass"><MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:'280px',width:'100%'}}><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker><MapRecenter center={coords}/></MapContainer></div>
+      <a className="map-link" href={`https://meteologix.com/it/model-charts/euro/syria/significant-weather/${mapTime}.html`} target="_blank" rel="noreferrer"><span>فتح خرائط Meteologix للنموذج الجوي</span><ExternalLink size={16}/></a>
+      <p className="map-note">الخريطة أعلاه تحدد موقعك على الخريطة. طبقات النماذج الجوية من Meteologix تفتح في الموقع الأصلي؛ لم نضمّنها داخل التطبيق لأن التضمين قد يكون محظوراً من مزوّد الخدمة.</p>
+      <p className="map-note">تنبيه: إشعارات الطقس في هذه النسخة تُفحص عند فتح التطبيق أو تحديث البيانات. التنبيه المضمون عندما يكون التطبيق مغلقاً يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ لم يتم ادعاء توفر ذلك هنا.</p>
+    </section>
+    <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
+    {detail&&<div className="modal-backdrop" onClick={()=>setDetail(null)}><div className="detail-modal glass" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setDetail(null)}><X/></button>{tiles.filter(t=>t.key===detail).map(t=><div key={t.key}><t.icon size={30}/><h2>{t.title}</h2><strong className="modal-value">{t.value}</strong><p>{t.desc}</p>{detail==='air'&&<p>الملوثات المعروضة مأخوذة من واجهة جودة الهواء الحالية.</p>}</div>)}</div></div>}
+    {loading&&<div className="loading"><RefreshCw className="spin"/> جارٍ تحديث بيانات الطقس...</div>}
+  </main>
+}
