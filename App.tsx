@@ -3,7 +3,7 @@ import { Geolocation } from '@capacitor/geolocation'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { MapContainer, TileLayer, Marker, Popup, CircleMarker, Tooltip, useMap } from 'react-leaflet'
 import L from 'leaflet'
-import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, CloudRain, RefreshCw, Maximize2, Minimize2, Search, X, Bell, AlertTriangle } from 'lucide-react'
+import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, CloudRain, RefreshCw, Maximize2, Minimize2, Layers, Search, X, Bell, AlertTriangle } from 'lucide-react'
 
 type Weather = {
   latitude:number; longitude:number; timezone:string; current:{temperature_2m:number; apparent_temperature:number; relative_humidity_2m:number; precipitation:number; weather_code:number; wind_speed_10m:number; wind_gusts_10m:number; wind_direction_10m:number; pressure_msl:number; is_day:number};
@@ -364,8 +364,8 @@ export default function App(){
               </CircleMarker>
             })}
             {mapLayer==='wind'&&mapPoints.map((point,index)=><Marker key={'wind-'+index} position={[point.lat,point.lon]} icon={L.divIcon({className:'skycast-wind-arrow',html:'<span style="transform:rotate('+point.direction+'deg)">↑</span>',iconSize:[28,28],iconAnchor:[14,14]})}><Tooltip>{Math.round(point.wind)} كم/س · {compass(point.direction)}</Tooltip></Marker>)}
-            {(mapLayer==='radar'||mapLayer==='both')&&radarFrames[radarIndex]&&<TileLayer key={radarFrames[radarIndex].path} url={radarHost+radarFrames[radarIndex].path+'/256/{z}/{x}/{y}/2/1_0.png'} opacity={.78} maxNativeZoom={7} maxZoom={19} zIndex={450}/>}
-            {(mapLayer==='radar'||mapLayer==='both')&&showRadarCoverage&&<TileLayer key="radar-coverage" url={radarHost+'/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png'} opacity={.55} maxNativeZoom={7} maxZoom={19} zIndex={460}/>}
+            {(mapLayer==='radar'||mapLayer==='both')&&radarFrames[radarIndex]&&<TileLayer key={radarFrames[radarIndex].path} url={radarHost+radarFrames[radarIndex].path+'/256/{z}/{x}/{y}/2/1_0.png'} opacity={.78} maxNativeZoom={7} maxZoom={19} zIndex={250}/>}
+            {(mapLayer==='radar'||mapLayer==='both')&&showRadarCoverage&&<TileLayer key="radar-coverage" url={radarHost+'/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png'} opacity={.55} maxNativeZoom={7} maxZoom={19} zIndex={260}/>}
             <Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker>
             <MapRecenter center={coords}/>
             <MapResize expanded={mapExpanded}/>
