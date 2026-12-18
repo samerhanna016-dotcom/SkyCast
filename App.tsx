@@ -6,12 +6,12 @@ import L from 'leaflet'
 import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, Waves, CloudRain, RefreshCw, ExternalLink, Search, X, Bell, AlertTriangle } from 'lucide-react'
 
 type Weather = {
-  latitude:number; longitude:number; timezone:string; current:{temperature_2m:number; apparent_temperature:number; relative_humidity_2m:number; precipitation:number; weather_code:number; wind_speed_10m:number; wind_direction_10m:number; pressure_msl:number; is_day:number};
+  latitude:number; longitude:number; timezone:string; current:{temperature_2m:number; apparent_temperature:number; relative_humidity_2m:number; precipitation:number; weather_code:number; wind_speed_10m:number; wind_gusts_10m:number; wind_direction_10m:number; pressure_msl:number; is_day:number};
   hourly:{time:string[];temperature_2m:number[];precipitation_probability:number[];weather_code:number[];wind_speed_10m:number[];wind_direction_10m:number[];relative_humidity_2m:number[];uv_index:number[]};
   daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
-const weatherUrl = (lat:number, lon:number) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl,is_day&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5&timezone=auto`
+const weatherUrl = (lat:number, lon:number) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,is_day&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5&timezone=auto`
 const airUrl = (lat:number, lon:number) => `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto`
 const weatherLabel = (code:number) => code===0?'سماء صافية':code<=3?'غائم جزئياً':code<=48?'ضباب':code<=57?'رذاذ':code<=67?'مطر':code<=77?'ثلوج':code<=82?'زخات مطر':code<=86?'زخات ثلج':'عواصف رعدية'
 const iconFor = (code:number) => code===0?'☀️':code<=3?'⛅':code<=48?'🌫️':code<=67?'🌧️':code<=77?'❄️':code<=82?'🌦️':'⛈️'
@@ -99,7 +99,7 @@ export default function App(){
     }catch(e){setError('ما قدرنا نجيب البيانات حالياً. تأكد من اتصال الإنترنت وحاول مرة ثانية.')}
     finally{setLoading(false)}
   }
-  useEffect(()=>{load(coords[0],coords[1],'دمشق')},[])
+  useEffect(()=>{locate()},[])
   async function locate(){
     try{
       let p
@@ -175,7 +175,21 @@ export default function App(){
     <section className="section">
       <div className="section-title"><div><span className="eyebrow">الشمس والبحر</span><h2>الشروق والغروب والمد والجزر</h2></div></div>
       <div className="sun-arc-card glass"><div className="sun-arc-head"><span><Sunrise size={16}/> {daily?.sunrise?.[0]?new Date(daily.sunrise[0]).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'—'}</span><b>مسار الشمس اليوم</b><span>{daily?.sunset?.[0]?new Date(daily.sunset[0]).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'—'} <Sunset size={16}/></span></div><svg viewBox="0 0 340 150" className="sun-arc" role="img" aria-label="قوس مسار الشمس بين الشروق والغروب"><path d="M 18 126 Q 170 -70 322 126" fill="none" stroke="#f6d48b" strokeWidth="2" strokeDasharray="5 5"/><path d="M 18 126 Q 170 -70 322 126 L 18 126" fill="url(#sunArea)" opacity=".15"/><defs><linearGradient id="sunArea" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ffd477"/><stop offset="1" stopColor="#ffd477" stopOpacity="0"/></linearGradient></defs><path d="M 18 126 H 322" stroke="#ffffff55"/><circle cx={sunX} cy={sunY} r="12" fill="#ffd477" stroke="#fff1bd" strokeWidth="3"/><g fill="#d5e4f2" fontSize="9"><text x="18" y="142">شروق</text><text x="322" y="142" textAnchor="end">غروب</text><text x="170" y="10" textAnchor="middle">الظهر</text></g></svg><p>المسار التقريبي للشمس خلال النهار</p></div>
-      <div className="tide-card glass"><div className="metric-head"><span>المد والجزر</span><Waves/></div><p>بيانات المد والجزر تعتمد على موقع ساحلي وتوفر مصدر بحري متخصص. الموقع الحالي قد يكون بعيداً عن الساحل.</p><small>لا تتوفر قراءة موثوقة للمد والجزر من مصدر الطقس الحالي.</small></div>
+      <div className="wind-card glass">
+        <div className="wind-card-title"><div><span className="eyebrow">حركة الهواء</span><h3>تفاصيل الرياح</h3></div><Wind size={22}/></div>
+        <div className="wind-card-body">
+          <div className="wind-compass" style={{'--wind-angle':`${current?.wind_direction_10m??0}deg`} as React.CSSProperties}>
+            <span className="compass-n">N</span><span className="compass-e">E</span><span className="compass-s">S</span><span className="compass-w">W</span>
+            <div className="wind-needle"><Wind size={26}/></div>
+          </div>
+          <div className="wind-readings">
+            <div><small>سرعة الرياح</small><strong>${Math.round(current?.wind_speed_10m??0)} <i>كم/س</i></strong></div>
+            <div><small>الهبات القصوى</small><strong>${Math.round(current?.wind_gusts_10m??0)} <i>كم/س</i></strong></div>
+            <div><small>الاتجاه</small><strong>${compass(current?.wind_direction_10m??0)}</strong></div>
+          </div>
+        </div>
+        <p className="wind-footnote">قراءات الرياح الحالية من Open-Meteo.</p>
+      </div>
     </section>
     <section className="section">
       <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><ExternalLink size={18}/></div>
