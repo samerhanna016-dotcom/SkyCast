@@ -89,3 +89,11 @@ footer{text-align:center;color:#829bb5;font-size:10px;padding:34px 0 0}.footer-m
 .radar-timeline-controls button:disabled{opacity:.4}
 .map-actions button.active{background:#a8e9ff27;border-color:#9de8ff88;color:#f2fbff}
 @media(max-width:390px){.radar-timeline-controls{gap:5px}.radar-timeline-controls button{padding:7px 8px;font-size:10px}}
+
+.weather-alert-summary{width:100%;display:flex;align-items:center;gap:15px;padding:15px 18px;margin:16px 0 8px;text-align:right;color:#f5f8fb;border:1px solid #ffffff20;cursor:pointer;font-family:inherit}
+.weather-alert-summary:disabled{cursor:default;opacity:.82}
+.weather-alert-summary.has-alerts{border-color:#ffbf5570}
+.weather-alert-icon{width:66px;height:66px;display:grid;place-items:center;flex-shrink:0;border-radius:12px;background:#ffbf00;color:#fff}
+.weather-alert-text{display:grid;gap:5px;flex:1}.weather-alert-text b{font-size:17px}.weather-alert-text strong{font-size:15px;color:#dce8f4}
+.weather-alert-chevron{font-size:36px;color:#69bdf1;line-height:1}
+.weather-alert-modal{max-height:82vh;overflow:auto}.weather-alert-modal h2{font-size:21px;line-height:1.5}.cap-alert[role="button"]{cursor:pointer}
