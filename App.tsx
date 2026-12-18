@@ -181,9 +181,9 @@ export default function App(){
             <div className="wind-needle"><Wind size={26}/></div>
           </div>
           <div className="wind-readings">
-            <div><small>سرعة الرياح</small><strong>${Math.round(current?.wind_speed_10m??0)} <i>كم/س</i></strong></div>
-            <div><small>الهبات القصوى</small><strong>${Math.round(current?.wind_gusts_10m??0)} <i>كم/س</i></strong></div>
-            <div><small>الاتجاه</small><strong>${compass(current?.wind_direction_10m??0)}</strong></div>
+            <div><small>سرعة الرياح</small><strong>{Math.round(current?.wind_speed_10m??0)} <i>كم/س</i></strong></div>
+            <div><small>الهبات القصوى</small><strong>{Math.round(current?.wind_gusts_10m??0)} <i>كم/س</i></strong></div>
+            <div><small>الاتجاه</small><strong>{compass(current?.wind_direction_10m??0)}</strong></div>
           </div>
         </div>
         <p className="wind-footnote">قراءات الرياح الحالية من Open-Meteo.</p>
