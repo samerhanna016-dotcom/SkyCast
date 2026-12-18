@@ -190,11 +190,9 @@ export default function App(){
       </div>
     </section>
     <section className="section">
-      <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><ExternalLink size={18}/></div>
-      <div className="map-controls glass"><select value={mapLayer} onChange={e=>setMapLayer(e.target.value)}><option value="rain">الهطول والأمطار</option><option value="clouds">السحب</option><option value="wind">الرياح</option><option value="temp">الحرارة</option></select><select value={mapTime} onChange={e=>setMapTime(e.target.value)}><option value="20261219-1200z">19 ديسمبر 2026 · 12:00 UTC</option><option value="20261220-1200z">20 ديسمبر 2026 · 12:00 UTC</option></select></div>
+      <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div></div>
       <div className="map-wrap glass"><MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:'280px',width:'100%'}}><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker><MapRecenter center={coords}/></MapContainer></div>
-      <a className="map-link" href={`https://meteologix.com/it/model-charts/euro/syria/significant-weather/${mapTime}.html`} target="_blank" rel="noreferrer"><span>فتح خرائط Meteologix للنموذج الجوي</span><ExternalLink size={16}/></a>
-      <p className="map-note">الخريطة أعلاه تحدد موقعك على الخريطة. طبقات النماذج الجوية من Meteologix تفتح في الموقع الأصلي؛ لم نضمّنها داخل التطبيق لأن التضمين قد يكون محظوراً من مزوّد الخدمة.</p>
+      <p className="map-note">الخريطة تعرض موقعك على OpenStreetMap فقط. لم نفعّل طبقات المطر والحرارة والرياح بعد، حتى لا نعرض بيانات أو أوقاتاً غير حقيقية.</p>
       <p className="map-note">تنبيه: إشعارات الطقس في هذه النسخة تُفحص عند فتح التطبيق أو تحديث البيانات. التنبيه المضمون عندما يكون التطبيق مغلقاً يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ لم يتم ادعاء توفر ذلك هنا.</p>
     </section>
     <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
