@@ -110,8 +110,13 @@ export default function App(){
   const [capLoading,setCapLoading]=useState(false)
   const [capError,setCapError]=useState('')
   const [capUpdated,setCapUpdated]=useState('')
+  const [showAlertHistory,setShowAlertHistory]=useState(false)
+  const [alertHistory,setAlertHistory]=useState<CapAlert[]>(()=>{
+    try{return JSON.parse(localStorage.getItem('skycast-cap-history')||'[]') as CapAlert[]}catch{return []}
+  })
 
   useEffect(()=>{const timer=window.setInterval(()=>setClockNow(Date.now()),30000);return()=>window.clearInterval(timer)},[])
+  useEffect(()=>{try{localStorage.setItem('skycast-cap-history',JSON.stringify(alertHistory.slice(0,100)))}catch{}},[alertHistory])
 
   async function load(lat:number,lon:number,name?:string){
     setLoading(true);setError('')
@@ -122,7 +127,24 @@ export default function App(){
     finally{setLoading(false)}
   }
   useEffect(()=>{locate();loadOfficialAlerts()},[])
-  async function loadOfficialAlerts(){setCapLoading(true);setCapError('');try{const response=await fetch(CAP_FEED,{cache:'no-store',headers:{Accept:'application/rss+xml, application/xml, text/xml'}});if(!response.ok)throw new Error('HTTP '+response.status);const alerts=parseCapFeed(await response.text());setOfficialAlerts(alerts);setCapUpdated(new Date().toLocaleString('ar'))}catch{setCapError('تعذّر جلب التحذيرات الرسمية حالياً. قد يمنع اتصال المصدر أو إعدادات الوصول قراءة الموجز؛ لا تعتبر ذلك دليلاً على عدم وجود خطر.')}finally{setCapLoading(false)}}
+  async function loadOfficialAlerts(){
+    setCapLoading(true);setCapError('')
+    try{
+      const response=await fetch(CAP_FEED,{cache:'no-store',headers:{Accept:'application/rss+xml, application/xml, text/xml'}})
+      if(!response.ok)throw new Error('HTTP '+response.status)
+      const alerts=parseCapFeed(await response.text())
+      setOfficialAlerts(alerts)
+      setAlertHistory(previous=>{
+        const byId=new Map<string,CapAlert>()
+        for(const item of alerts)byId.set(item.id,item)
+        for(const item of previous)if(!byId.has(item.id))byId.set(item.id,item)
+        return Array.from(byId.values()).slice(0,100)
+      })
+      setCapUpdated(new Date().toLocaleString('ar'))
+    }catch{
+      setCapError('تعذّر جلب التحذيرات الرسمية حالياً. قد يمنع اتصال المصدر أو إعدادات الوصول قراءة الموجز؛ لا تعتبر ذلك دليلاً على عدم وجود خطر.')
+    }finally{setCapLoading(false)}
+  }
   async function locate(){
     try{
       let p
@@ -190,7 +212,9 @@ export default function App(){
       {capLoading&&!officialAlerts.length&&<div className="cap-empty glass">جارٍ جلب التحذيرات الرسمية...</div>}
       {capError&&<div className="cap-error glass"><AlertTriangle size={17}/><span>{capError}</span></div>}
       {!capLoading&&!capError&&!officialAlerts.length&&<div className="cap-empty glass">لا توجد تحذيرات منشورة في الموجز الرسمي حالياً.</div>}
-      {officialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      {officialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق المشمولة:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      <div className="cap-history-tools"><button className="cap-history-toggle" onClick={()=>setShowAlertHistory(v=>!v)}>{showAlertHistory?'إخفاء سجل التحذيرات':'عرض سجل التحذيرات'} · {alertHistory.length}</button><span>يُحفظ محلياً على هذا الجهاز</span></div>
+      {showAlertHistory&&<div className="cap-history-list">{alertHistory.length?alertHistory.map(alert=><article className="cap-history-item glass" key={alert.id}><b>{alert.title}</b><span>{alert.severityLabel} · {alert.areas.join('، ')||'النطاق غير محدد'}</span><small>{alert.sent||'وقت الإصدار غير متوفر'}</small></article>):<div className="cap-empty glass">لا يوجد سجل محفوظ بعد.</div>}</div>}
       <p className="map-note">هذه التحذيرات من موجز CAP الرسمي. إذا تعذّر الاتصال بالمصدر، راجع القنوات الرسمية ولا تعتمد على التطبيق وحده.</p>
     </section>
     <section className="section">
