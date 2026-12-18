@@ -87,8 +87,6 @@ export default function App(){
   const [detail,setDetail]=useState<string|null>(null)
   const [selectedHour,setSelectedHour]=useState<number|null>(null)
   const [showSearch,setShowSearch]=useState(false)
-  const [mapLayer,setMapLayer]=useState('rain')
-  const [mapTime,setMapTime]=useState('20261219-1200z')
   const [notice,setNotice]=useState('')
 
   async function load(lat:number,lon:number,name?:string){
