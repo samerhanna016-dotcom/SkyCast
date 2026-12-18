@@ -12,7 +12,8 @@ type Weather = {
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
 type MapWeatherPoint = {lat:number;lon:number;temperature:number;rain:number;wind:number;direction:number}
-type MapLayer = 'rain'|'temperature'|'wind'
+type MapLayer = 'rain'|'temperature'|'wind'|'radar'
+type RadarFrame = {time:number;path:string}
 
 type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];polygons:number[][][];circles:{lat:number;lon:number;radiusKm:number}[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
 const CAP_FEED='https://climweb.med.gov.sy/api/cap/rss.xml'
@@ -142,6 +143,13 @@ export default function App(){
   const [mapLoading,setMapLoading]=useState(false)
   const [mapExpanded,setMapExpanded]=useState(false)
   const [mapRefresh,setMapRefresh]=useState(0)
+  const [radarFrames,setRadarFrames]=useState<RadarFrame[]>([])
+  const [radarHost,setRadarHost]=useState('https://tilecache.rainviewer.com')
+  const [radarIndex,setRadarIndex]=useState(-1)
+  const [radarPlaying,setRadarPlaying]=useState(false)
+  const [radarGenerated,setRadarGenerated]=useState(0)
+  const [radarError,setRadarError]=useState('')
+  const [showRadarCoverage,setShowRadarCoverage]=useState(false)
   const [alertHistory,setAlertHistory]=useState<CapAlert[]>(()=>{
     try{return JSON.parse(localStorage.getItem('skycast-cap-history')||'[]') as CapAlert[]}catch{return []}
   })
@@ -158,6 +166,30 @@ export default function App(){
     finally{setLoading(false)}
   }
   useEffect(()=>{locate();loadOfficialAlerts()},[])
+  useEffect(()=>{
+    let active=true
+    const controller=new AbortController()
+    const loadRadar=async()=>{
+      try{
+        const response=await fetch('https://api.rainviewer.com/public/weather-maps.json',{signal:controller.signal,cache:'no-store'})
+        if(!response.ok)throw new Error('Radar feed unavailable')
+        const payload=await response.json()
+        const frames=(payload.radar?.past??[]).filter((frame:RadarFrame)=>Number.isFinite(frame.time)&&typeof frame.path==='string').sort((a:RadarFrame,b:RadarFrame)=>a.time-b.time)
+        if(!frames.length||!payload.host)throw new Error('No radar frames available')
+        if(active){setRadarHost(payload.host);setRadarFrames(frames);setRadarIndex(frames.length-1);setRadarGenerated(Number(payload.generated)||0);setRadarError('')}
+      }catch(error){
+        if(active&&!controller.signal.aborted)setRadarError('تعذّر جلب صور الرادار حالياً. تحقق من الاتصال وحاول التحديث.')
+      }
+    }
+    loadRadar()
+    const refresh=window.setInterval(loadRadar,5*60*1000)
+    return()=>{active=false;controller.abort();window.clearInterval(refresh)}
+  },[mapRefresh])
+  useEffect(()=>{
+    if(!radarPlaying||radarFrames.length<2)return
+    const timer=window.setInterval(()=>setRadarIndex(index=>index>=radarFrames.length-1?0:index+1),750)
+    return()=>window.clearInterval(timer)
+  },[radarPlaying,radarFrames.length])
   useEffect(()=>{
     const offsets:[number,number][]=[[-0.35,-0.35],[-0.35,0],[-0.35,0.35],[0,-0.35],[0,0],[0,0.35],[0.35,-0.35],[0.35,0],[0.35,0.35]]
     const locations=offsets.map(([lat,lon])=>[coords[0]+lat,coords[1]+lon] as [number,number])
@@ -312,8 +344,10 @@ export default function App(){
             <button className={mapLayer==='rain'?'active':''} onClick={()=>setMapLayer('rain')}><CloudRain size={14}/> المطر</button>
             <button className={mapLayer==='temperature'?'active':''} onClick={()=>setMapLayer('temperature')}><Thermometer size={14}/> الحرارة</button>
             <button className={mapLayer==='wind'?'active':''} onClick={()=>setMapLayer('wind')}><Wind size={14}/> الرياح</button>
+            <button className={mapLayer==='radar'?'active':''} onClick={()=>{setMapLayer('radar');setRadarPlaying(false)}}><CloudRain size={14}/> رادار مباشر</button>
           </div>
           <div className="map-actions">
+            {mapLayer==='radar'&&<button className={showRadarCoverage?'active':''} onClick={()=>setShowRadarCoverage(v=>!v)} aria-label="إظهار تغطية الرادار">تغطية</button>}
             <button onClick={()=>setMapRefresh(v=>v+1)} aria-label="تحديث طبقة الطقس" disabled={mapLoading}><RefreshCw size={15} className={mapLoading?'spin':''}/></button>
             <button onClick={()=>setMapExpanded(v=>!v)} aria-label={mapExpanded?'تصغير الخريطة':'تكبير الخريطة'}>{mapExpanded?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
           </div>
@@ -321,7 +355,7 @@ export default function App(){
         <div className="map-wrap">
           <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'calc(100dvh - 112px)':'300px',width:'100%'}}>
             <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
-            {mapPoints.map((point,index)=>{
+            {mapLayer!=='radar'&&mapPoints.map((point,index)=>{
               const value=mapLayer==='rain'?point.rain:mapLayer==='temperature'?point.temperature:point.wind
               const color=mapLayer==='rain'?(value>=70?'#278bff':value>=40?'#20c4d8':value>=15?'#8bd8a8':'#8294a8'):mapLayer==='temperature'?(value<=0?'#72d5ff':value<=10?'#5798ff':value<=20?'#62d79a':value<=30?'#ffd45f':'#ff7777'):(value>=50?'#ff7777':value>=30?'#ffad58':value>=15?'#ffd45f':'#7ed5a5')
               return <CircleMarker key={index} center={[point.lat,point.lon]} radius={mapLayer==='rain'?Math.max(13,point.rain*.28):24} pathOptions={{color,fillColor:color,fillOpacity:mapLayer==='rain'?Math.max(.18,point.rain/100*.72):.48,weight:1,className:'skycast-weather-point'}}>
@@ -329,14 +363,21 @@ export default function App(){
               </CircleMarker>
             })}
             {mapLayer==='wind'&&mapPoints.map((point,index)=><Marker key={'wind-'+index} position={[point.lat,point.lon]} icon={L.divIcon({className:'skycast-wind-arrow',html:'<span style="transform:rotate('+point.direction+'deg)">↑</span>',iconSize:[28,28],iconAnchor:[14,14]})}><Tooltip>{Math.round(point.wind)} كم/س · {compass(point.direction)}</Tooltip></Marker>)}
+            {mapLayer==='radar'&&radarFrames[radarIndex]&&<TileLayer key={radarFrames[radarIndex].path} url={radarHost+radarFrames[radarIndex].path+'/256/{z}/{x}/{y}/2/1_0.png'} opacity={.78} maxNativeZoom={7} maxZoom={19} zIndex={450}/>}
+            {mapLayer==='radar'&&showRadarCoverage&&<TileLayer key="radar-coverage" url={radarHost+'/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png'} opacity={.55} maxNativeZoom={7} maxZoom={19} zIndex={460}/>}
             <Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker>
             <MapRecenter center={coords}/>
             <MapResize expanded={mapExpanded}/>
           </MapContainer>
         </div>
-        <div className="map-legend"><span><i className={"legend-dot "+mapLayer}/>{mapLayer==='rain'?'احتمال المطر %':mapLayer==='temperature'?'درجة الحرارة °C':'سرعة الرياح كم/س'}</span><small>{mapLoading?'جارٍ تحميل بيانات المنطقة...':mapPoints.length?'توقعات Open-Meteo · شبكة 3×3 حول موقعك':'تعذّر تحميل طبقة الطقس؛ جرّب التحديث.'}</small></div>
+        {mapLayer==='radar'&&<div className="radar-timeline">
+          <div className="radar-timeline-head"><strong>حركة الهطول المرصود</strong><span>{radarFrames[radarIndex]?new Date(radarFrames[radarIndex].time*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'لا توجد صورة متاحة'}</span></div>
+          <input aria-label="الوقت التاريخي للرادار" type="range" min="0" max={Math.max(0,radarFrames.length-1)} value={Math.max(0,radarIndex)} disabled={!radarFrames.length} onChange={event=>{setRadarPlaying(false);setRadarIndex(Number(event.target.value))}}/>
+          <div className="radar-timeline-controls"><button onClick={()=>setRadarIndex(v=>Math.max(0,v-1))} disabled={!radarFrames.length||radarIndex<=0}>السابق</button><button onClick={()=>setRadarPlaying(v=>!v)} disabled={radarFrames.length<2}>{radarPlaying?'إيقاف الحركة':'تشغيل الحركة'}</button><button onClick={()=>{setRadarPlaying(false);setRadarIndex(Math.max(0,radarFrames.length-1))}} disabled={!radarFrames.length}>الأحدث</button><small>{radarFrames.length?radarFrames.length+' صورة · آخر ساعتين تقريباً':'بانتظار بيانات الرادار'}</small></div>
+        </div>}
+        <div className="map-legend"><span><i className={"legend-dot "+(mapLayer==='radar'?'rain':mapLayer)}/>{mapLayer==='radar'?'رادار الهطول · RainViewer':mapLayer==='rain'?'احتمال المطر %':mapLayer==='temperature'?'درجة الحرارة °C':'سرعة الرياح كم/س'}</span><small>{mapLayer==='radar'?(radarError|| (radarGenerated?'آخر تحديث للمصدر: '+new Date(radarGenerated*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'جارٍ جلب صور الرادار...')):mapLoading?'جارٍ تحميل بيانات المنطقة...':mapPoints.length?'توقعات Open-Meteo · شبكة 3×3 حول موقعك':'تعذّر تحميل طبقة الطقس؛ جرّب التحديث.'}</small></div>
       </div>
-      <p className="map-note">الطبقات محسوبة من توقعات Open-Meteo لتسع نقاط حول موقعك، وليست صور رادار أو أقمار صناعية. اضغط على النقاط لعرض القيمة، ويمكنك تكبير الخريطة وتحريكها.</p>
+      <p className="map-note">{mapLayer==='radar'?'رادار RainViewer يعرض صور الهطول السابقة فقط بفواصل تقارب 10 دقائق، مع شريط حركة. تغطية الرادار داخل سوريا غير مضمونة؛ فعّل «تغطية» للتحقق من المناطق التي تتوفر فيها بيانات.':'طبقات المطر والحرارة والرياح محسوبة من توقعات Open-Meteo لتسع نقاط حول موقعك، وليست راداراً. اضغط على النقاط لعرض القيمة.'} يمكنك تكبير الخريطة وتحريكها.</p>
       <p className="map-note">تنبيه: الإشعارات المجدولة مبنية على آخر توقع تم تحميله. التنبيه الموثوق عند إغلاق التطبيق يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ هذه الميزة ما زالت غير مفعّلة.</p>
     </section>
     <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
