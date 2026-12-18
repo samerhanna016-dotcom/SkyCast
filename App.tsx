@@ -12,7 +12,7 @@ type Weather = {
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
 
-type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
+type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];polygons:number[][][];circles:{lat:number;lon:number;radiusKm:number}[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
 const CAP_FEED='https://climweb.med.gov.sy/api/cap/rss.xml'
 const capText=(node:Element|null,names:string[])=>{if(!node)return '';for(const n of names){const e=node.getElementsByTagNameNS('*',n)[0]??node.getElementsByTagName(n)[0];if(e?.textContent?.trim())return e.textContent.trim()}return ''}
 function parseCapFeed(xml:string):CapAlert[]{
@@ -21,10 +21,33 @@ function parseCapFeed(xml:string):CapAlert[]{
   const raw=capText(item,['encoded','description']);let cap:Document|null=null
   if(raw.includes('<alert')||raw.includes('&lt;alert')){try{cap=new DOMParser().parseFromString(raw.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&'),'text/xml')}catch{}}
   const root=cap?.documentElement??null,info=root?.getElementsByTagNameNS('*','info')[0]??null
-  const severity=info?capText(info,['severity']):'',areas=info?Array.from(info.getElementsByTagNameNS('*','area')).map(a=>capText(a,['areaDesc'])).filter(Boolean):[]
+  const severity=info?capText(info,['severity']):''
+  const areaNodes=info?Array.from(info.getElementsByTagNameNS('*','area')):[]
+  const areas=areaNodes.map(a=>capText(a,['areaDesc'])).filter(Boolean)
+  const polygons=areaNodes.flatMap(area=>Array.from(area.getElementsByTagNameNS('*','polygon')).map(node=>node.textContent?.trim()||'').map(rawPolygon=>rawPolygon.split(/\\s+/).map(pair=>pair.split(',').map(Number)).filter(pair=>pair.length===2&&pair.every(Number.isFinite))).filter(points=>points.length>=3))
+  const circles=areaNodes.flatMap(area=>Array.from(area.getElementsByTagNameNS('*','circle')).map(node=>node.textContent?.trim()||'').map(rawCircle=>{const values=rawCircle.split(/\\s+/).map(Number);return {lat:values[0],lon:values[1],radiusKm:values[2]}}).filter(circle=>Number.isFinite(circle.lat)&&Number.isFinite(circle.lon)&&Number.isFinite(circle.radiusKm)&&circle.radiusKm>0))
   const title=(info?capText(info,['headline'])||capText(info,['event']):'')||capText(item,['title'])||'تحذير جوي رسمي'
-  return {id:(root&&capText(root,['identifier']))||capText(item,['link'])||title+i,title,event:info?capText(info,['event']):title,severity,severityLabel:severity==='Extreme'?'شديد جداً':severity==='Severe'?'شديد':severity==='Moderate'?'متوسط':severity==='Minor'?'محدود':severity||'غير محدد',areas,sent:root?capText(root,['sent']):capText(item,['pubDate']),effective:info?capText(info,['effective']):'',expires:info?capText(info,['expires']):'',description:info?capText(info,['description']):raw.replace(/<[^>]*>/g,' ').trim(),instruction:info?capText(info,['instruction']):'',link:capText(item,['link'])}
+  return {id:(root&&capText(root,['identifier']))||capText(item,['link'])||title+i,title,event:info?capText(info,['event']):title,severity,severityLabel:severity==='Extreme'?'شديد جداً':severity==='Severe'?'شديد':severity==='Moderate'?'متوسط':severity==='Minor'?'محدود':severity||'غير محدد',areas,polygons,circles,sent:root?capText(root,['sent']):capText(item,['pubDate']),effective:info?capText(info,['effective']):'',expires:info?capText(info,['expires']):'',description:info?capText(info,['description']):raw.replace(/<[^>]*>/g,' ').trim(),instruction:info?capText(info,['instruction']):'',link:capText(item,['link'])}
  }).filter(a=>a.title).slice(0,20)
+}
+
+function pointInPolygon(lat:number,lon:number,polygon:number[][]){
+ let inside=false
+ for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){
+  const [yi,xi]=polygon[i],[yj,xj]=polygon[j]
+  const crosses=((yi>lat)!==(yj>lat))&&(lon<(xj-xi)*(lat-yi)/(yj-yi||1e-12)+xi)
+  if(crosses)inside=!inside
+ }
+ return inside
+}
+function distanceKm(lat1:number,lon1:number,lat2:number,lon2:number){
+ const rad=(v:number)=>v*Math.PI/180, dLat=rad(lat2-lat1),dLon=rad(lon2-lon1)
+ const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2
+ return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))
+}
+function alertCoversPoint(alert:CapAlert,lat:number,lon:number){
+ if(!alert.polygons.length&&!alert.circles.length)return true
+ return alert.polygons.some(polygon=>pointInPolygon(lat,lon,polygon))||alert.circles.some(circle=>distanceKm(lat,lon,circle.lat,circle.lon)<=circle.radiusKm)
 }
 
 const weatherUrl = (lat:number, lon:number) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,is_day&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5&timezone=auto`
@@ -164,6 +187,7 @@ export default function App(){
   const current=data?.current
   const hourly=data?.hourly
   const daily=data?.daily
+  const visibleOfficialAlerts=officialAlerts.filter(alert=>alertCoversPoint(alert,coords[0],coords[1]))
   const dayHours=useMemo(()=>{
     if(!hourly||!daily)return []
     const date=daily.time[selectedDay]
@@ -212,7 +236,8 @@ export default function App(){
       {capLoading&&!officialAlerts.length&&<div className="cap-empty glass">جارٍ جلب التحذيرات الرسمية...</div>}
       {capError&&<div className="cap-error glass"><AlertTriangle size={17}/><span>{capError}</span></div>}
       {!capLoading&&!capError&&!officialAlerts.length&&<div className="cap-empty glass">لا توجد تحذيرات منشورة في الموجز الرسمي حالياً.</div>}
-      {officialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق المشمولة:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      {visibleOfficialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق المشمولة:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      {officialAlerts.length>0&&!visibleOfficialAlerts.length&&<div className="cap-empty glass">التحذيرات المنشورة حالياً لا تشمل الإحداثيات المحددة ضمن حدودها الجغرافية المسجلة في CAP.</div>}
       <div className="cap-history-tools"><button className="cap-history-toggle" onClick={()=>setShowAlertHistory(v=>!v)}>{showAlertHistory?'إخفاء سجل التحذيرات':'عرض سجل التحذيرات'} · {alertHistory.length}</button><span>يُحفظ محلياً على هذا الجهاز</span></div>
       {showAlertHistory&&<div className="cap-history-list">{alertHistory.length?alertHistory.map(alert=><article className="cap-history-item glass" key={alert.id}><b>{alert.title}</b><span>{alert.severityLabel} · {alert.areas.join('، ')||'النطاق غير محدد'}</span><small>{alert.sent||'وقت الإصدار غير متوفر'}</small></article>):<div className="cap-empty glass">لا يوجد سجل محفوظ بعد.</div>}</div>}
       <p className="map-note">هذه التحذيرات من موجز CAP الرسمي. إذا تعذّر الاتصال بالمصدر، راجع القنوات الرسمية ولا تعتمد على التطبيق وحده.</p>
