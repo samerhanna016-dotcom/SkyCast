@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Geolocation } from '@capacitor/geolocation'
 import { LocalNotifications } from '@capacitor/local-notifications'
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, CircleMarker, Tooltip, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, CloudRain, RefreshCw, Maximize2, Minimize2, Search, X, Bell, AlertTriangle } from 'lucide-react'
 
@@ -11,6 +11,8 @@ type Weather = {
   daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
+type MapWeatherPoint = {lat:number;lon:number;temperature:number;rain:number;wind:number;direction:number}
+type MapLayer = 'rain'|'temperature'|'wind'
 
 type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];polygons:number[][][];circles:{lat:number;lon:number;radiusKm:number}[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
 const CAP_FEED='https://climweb.med.gov.sy/api/cap/rss.xml'
@@ -60,6 +62,7 @@ const compass = (deg:number) => ['شمال','شمال شرق','شرق','جنوب
 const icon = new L.Icon({iconUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',iconRetinaUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',shadowUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',iconSize:[25,41],iconAnchor:[12,41]})
 
 function MapRecenter({center}:{center:[number,number]}) { const map=useMap(); useEffect(()=>{map.setView(center,map.getZoom())},[center,map]); return null }
+function MapResize({expanded}:{expanded:boolean}) { const map=useMap(); useEffect(()=>{const frame=requestAnimationFrame(()=>map.invalidateSize());return()=>cancelAnimationFrame(frame)},[expanded,map]); return null }
 
 
 async function scheduleWeatherAlerts(weather: Weather, placeName: string) {
@@ -134,6 +137,11 @@ export default function App(){
   const [capError,setCapError]=useState('')
   const [capUpdated,setCapUpdated]=useState('')
   const [showAlertHistory,setShowAlertHistory]=useState(false)
+  const [mapLayer,setMapLayer]=useState<MapLayer>('rain')
+  const [mapPoints,setMapPoints]=useState<MapWeatherPoint[]>([])
+  const [mapLoading,setMapLoading]=useState(false)
+  const [mapExpanded,setMapExpanded]=useState(false)
+  const [mapRefresh,setMapRefresh]=useState(0)
   const [alertHistory,setAlertHistory]=useState<CapAlert[]>(()=>{
     try{return JSON.parse(localStorage.getItem('skycast-cap-history')||'[]') as CapAlert[]}catch{return []}
   })
@@ -150,6 +158,25 @@ export default function App(){
     finally{setLoading(false)}
   }
   useEffect(()=>{locate();loadOfficialAlerts()},[])
+  useEffect(()=>{
+    const offsets:[number,number][]=[[-0.35,-0.35],[-0.35,0],[-0.35,0.35],[0,-0.35],[0,0],[0,0.35],[0.35,-0.35],[0.35,0],[0.35,0.35]]
+    const locations=offsets.map(([lat,lon])=>[coords[0]+lat,coords[1]+lon] as [number,number])
+    const controller=new AbortController()
+    setMapLoading(true)
+    const url='https://api.open-meteo.com/v1/forecast?latitude='+locations.map(p=>p[0]).join(',')+'&longitude='+locations.map(p=>p[1]).join(',')+'&hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m&forecast_days=1&timezone=UTC'
+    fetch(url,{signal:controller.signal}).then(response=>{if(!response.ok)throw new Error('Map weather unavailable');return response.json()}).then(payload=>{
+      if(controller.signal.aborted)return
+      const rows=Array.isArray(payload)?payload:[payload]
+      const points=rows.map((row:any,index:number)=>{
+        const times:string[]=row.hourly?.time??[]
+        let nearest=0,best=Number.POSITIVE_INFINITY
+        times.forEach((time:string,i:number)=>{const delta=Math.abs(Date.parse(time+'Z')-Date.now());if(delta<best){best=delta;nearest=i}})
+        return {lat:locations[index][0],lon:locations[index][1],temperature:Number(row.hourly?.temperature_2m?.[nearest]??0),rain:Number(row.hourly?.precipitation_probability?.[nearest]??0),wind:Number(row.hourly?.wind_speed_10m?.[nearest]??0),direction:Number(row.hourly?.wind_direction_10m?.[nearest]??0)}
+      }).filter((point:MapWeatherPoint)=>Number.isFinite(point.temperature)&&Number.isFinite(point.rain)&&Number.isFinite(point.wind))
+      setMapPoints(points)
+    }).catch(()=>{if(!controller.signal.aborted)setMapPoints([])}).finally(()=>{if(!controller.signal.aborted)setMapLoading(false)})
+    return()=>controller.abort()
+  },[coords[0],coords[1],mapRefresh])
   async function loadOfficialAlerts(){
     setCapLoading(true);setCapError('')
     try{
@@ -187,7 +214,7 @@ export default function App(){
   const current=data?.current
   const hourly=data?.hourly
   const daily=data?.daily
-  const visibleOfficialAlerts=officialAlerts.filter(alert=>alertCoversPoint(alert,coords[0],coords[1]))
+  const visibleOfficialAlerts=officialAlerts.filter(alert=>(!alert.expires||!Number.isFinite(Date.parse(alert.expires))||Date.parse(alert.expires)>clockNow)&&alertCoversPoint(alert,coords[0],coords[1]))
   const dayHours=useMemo(()=>{
     if(!hourly||!daily)return []
     const date=daily.time[selectedDay]
@@ -274,10 +301,39 @@ export default function App(){
       </div>
     </section>
     <section className="section">
-      <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div></div>
-      <div className="map-wrap glass"><MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:'280px',width:'100%'}}><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker><MapRecenter center={coords}/></MapContainer></div>
-      <p className="map-note">الخريطة تعرض موقعك على OpenStreetMap فقط. لم نفعّل طبقات المطر والحرارة والرياح بعد، حتى لا نعرض بيانات أو أوقاتاً غير حقيقية.</p>
-      <p className="map-note">تنبيه: إشعارات الطقس في هذه النسخة تُفحص عند فتح التطبيق أو تحديث البيانات. التنبيه المضمون عندما يكون التطبيق مغلقاً يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ لم يتم ادعاء توفر ذلك هنا.</p>
+      <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><span className="muted small">بيانات توقعات حقيقية</span></div>
+      <div className={"map-shell glass "+(mapExpanded?'map-expanded':'')}>
+        <div className="map-toolbar">
+          <div className="map-layer-switch" role="group" aria-label="طبقة الطقس">
+            <button className={mapLayer==='rain'?'active':''} onClick={()=>setMapLayer('rain')}><CloudRain size={14}/> المطر</button>
+            <button className={mapLayer==='temperature'?'active':''} onClick={()=>setMapLayer('temperature')}><Thermometer size={14}/> الحرارة</button>
+            <button className={mapLayer==='wind'?'active':''} onClick={()=>setMapLayer('wind')}><Wind size={14}/> الرياح</button>
+          </div>
+          <div className="map-actions">
+            <button onClick={()=>setMapRefresh(v=>v+1)} aria-label="تحديث طبقة الطقس" disabled={mapLoading}><RefreshCw size={15} className={mapLoading?'spin':''}/></button>
+            <button onClick={()=>setMapExpanded(v=>!v)} aria-label={mapExpanded?'تصغير الخريطة':'تكبير الخريطة'}>{mapExpanded?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
+          </div>
+        </div>
+        <div className="map-wrap">
+          <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'calc(100dvh - 112px)':'300px',width:'100%'}}>
+            <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
+            {mapPoints.map((point,index)=>{
+              const value=mapLayer==='rain'?point.rain:mapLayer==='temperature'?point.temperature:point.wind
+              const color=mapLayer==='rain'?(value>=70?'#278bff':value>=40?'#20c4d8':value>=15?'#8bd8a8':'#8294a8'):mapLayer==='temperature'?(value<=0?'#72d5ff':value<=10?'#5798ff':value<=20?'#62d79a':value<=30?'#ffd45f':'#ff7777'):(value>=50?'#ff7777':value>=30?'#ffad58':value>=15?'#ffd45f':'#7ed5a5')
+              return <CircleMarker key={index} center={[point.lat,point.lon]} radius={mapLayer==='rain'?Math.max(13,point.rain*.28):24} pathOptions={{color,fillColor:color,fillOpacity:mapLayer==='rain'?Math.max(.18,point.rain/100*.72):.48,weight:1,className:'skycast-weather-point'}}>
+                <Tooltip direction="top" opacity={.95}>{mapLayer==='rain'?'احتمال الهطول: '+Math.round(point.rain)+'%':mapLayer==='temperature'?'الحرارة: '+Math.round(point.temperature)+'°C':'سرعة الرياح: '+Math.round(point.wind)+' كم/س'}</Tooltip>
+              </CircleMarker>
+            })}
+            {mapLayer==='wind'&&mapPoints.map((point,index)=><Marker key={'wind-'+index} position={[point.lat,point.lon]} icon={L.divIcon({className:'skycast-wind-arrow',html:'<span style="transform:rotate('+point.direction+'deg)">↑</span>',iconSize:[28,28],iconAnchor:[14,14]})}><Tooltip>{Math.round(point.wind)} كم/س · {compass(point.direction)}</Tooltip></Marker>)}
+            <Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker>
+            <MapRecenter center={coords}/>
+            <MapResize expanded={mapExpanded}/>
+          </MapContainer>
+        </div>
+        <div className="map-legend"><span><i className={"legend-dot "+mapLayer}/>{mapLayer==='rain'?'احتمال المطر %':mapLayer==='temperature'?'درجة الحرارة °C':'سرعة الرياح كم/س'}</span><small>{mapLoading?'جارٍ تحميل بيانات المنطقة...':mapPoints.length?'توقعات Open-Meteo · شبكة 3×3 حول موقعك':'تعذّر تحميل طبقة الطقس؛ جرّب التحديث.'}</small></div>
+      </div>
+      <p className="map-note">الطبقات محسوبة من توقعات Open-Meteo لتسع نقاط حول موقعك، وليست صور رادار أو أقمار صناعية. اضغط على النقاط لعرض القيمة، ويمكنك تكبير الخريطة وتحريكها.</p>
+      <p className="map-note">تنبيه: الإشعارات المجدولة مبنية على آخر توقع تم تحميله. التنبيه الموثوق عند إغلاق التطبيق يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ هذه الميزة ما زالت غير مفعّلة.</p>
     </section>
     <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
     {detail&&<div className="modal-backdrop" onClick={()=>setDetail(null)}><div className="detail-modal glass" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setDetail(null)}><X/></button>{tiles.filter(t=>t.key===detail).map(t=><div key={t.key}><t.icon size={30}/><h2>{t.title}</h2><strong className="modal-value">{t.value}</strong><p>{t.desc}</p>{detail==='air'&&<p>الملوثات المعروضة مأخوذة من واجهة جودة الهواء الحالية.</p>}</div>)}</div></div>}
