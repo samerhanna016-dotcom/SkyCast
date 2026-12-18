@@ -62,7 +62,7 @@ cd android
 - تمت إضافة تكامل Capacitor Push Notifications لتسجيل جهاز Android وطلب إذن الإشعارات واستقبال أحداث التسجيل والإشعار.
 - معرّف تطبيق Android المسجل في Firebase يجب أن يكون `com.skycast.weather` تماماً.
 - أنشئ تطبيق Android في Firebase Console ونزّل `google-services.json` وضعه في `android/app/google-services.json` عند البناء المحلي.
-- في GitHub Actions أضف Secret باسم `SKYCAST_GOOGLE_SERVICES_JSON` يحتوي النص الكامل لملف JSON؛ سيُنشأ الملف داخل مجلد Android أثناء البناء. لا تضع مفاتيح الخادم أو Service Account داخل التطبيق أو المستودع.
+- يوجد ملف `google-services.json` في جذر المستودع، وينسخه GitHub Actions إلى `android/app/google-services.json` بعد إنشاء مشروع Android. هذا الملف يحوي إعدادات تعريف التطبيق العامة؛ لا تضع مفاتيح Service Account أو مفاتيح الخادم الخاصة في المستودع.
 - بعد تثبيت APK مهيأ بملف Firebase، اضغط «تفعيل الإشعارات» واسمح بالإذن. يعرض التطبيق حالة تسجيل الجهاز.
 - هذه المرحلة تسجل الجهاز فقط؛ إرسال تنبيهات الطقس تلقائياً يتطلب لاحقاً Cloud Functions/خادماً آمناً لتخزين رموز الأجهزة ومراقبة التحذيرات وإرسال FCM. لا يوجد إرسال خلفي تلقائي حتى إعداد ذلك الخادم.
 
