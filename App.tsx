@@ -49,6 +49,10 @@ function distanceKm(lat1:number,lon1:number,lat2:number,lon2:number){
  const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2
  return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))
 }
+function isWeatherAlert(alert:CapAlert){
+ const text=[alert.title,alert.event,alert.description,alert.instruction].join(' ').toLowerCase()
+ return /(weather|meteorolog|thunder|storm|rain|flood|wind|snow|ice|frost|cold|heat|heatwave|dust|sandstorm|fog|hail|lightning|precipitation|عاصف|رعد|برق|مطر|أمطار|هطول|سيول|فيض|رياح|عاصفة|ثلج|جليد|صقيع|برد|حرارة|حر|غبار|أتربة|ضباب|بَرَد)/i.test(text)
+}
 function alertCoversPoint(alert:CapAlert,lat:number,lon:number){
  if(!alert.polygons.length&&!alert.circles.length)return true
  return alert.polygons.some(polygon=>pointInPolygon(lat,lon,polygon))||alert.circles.some(circle=>distanceKm(lat,lon,circle.lat,circle.lon)<=circle.radiusKm)
@@ -133,6 +137,7 @@ export default function App(){
   const [showSearch,setShowSearch]=useState(false)
   const [notice,setNotice]=useState('')
   const [pushStatus,setPushStatus]=useState('')
+  const [selectedWeatherAlert,setSelectedWeatherAlert]=useState<CapAlert|null>(null)
   const pushListenersReady=useRef(false)
   const [chartExpanded,setChartExpanded]=useState(false)
   const [clockNow,setClockNow]=useState(Date.now())
@@ -269,7 +274,7 @@ export default function App(){
   const current=data?.current
   const hourly=data?.hourly
   const daily=data?.daily
-  const visibleOfficialAlerts=officialAlerts.filter(alert=>(!alert.expires||!Number.isFinite(Date.parse(alert.expires))||Date.parse(alert.expires)>clockNow)&&alertCoversPoint(alert,coords[0],coords[1]))
+  const visibleOfficialAlerts=officialAlerts.filter(alert=>(!alert.expires||!Number.isFinite(Date.parse(alert.expires))||Date.parse(alert.expires)>clockNow)&&alertCoversPoint(alert,coords[0],coords[1])&&isWeatherAlert(alert))
   const dayHours=useMemo(()=>{
     if(!hourly||!daily)return []
     const date=daily.time[selectedDay]
@@ -346,7 +351,9 @@ export default function App(){
     <header className="topbar"><div><div className="eyebrow">SKYCAST WEATHER</div><h1>{place}</h1><p className="muted">توقعات دقيقة حولك</p></div><div className="head-actions"><button className="round" onClick={()=>setShowSearch(true)} aria-label="بحث"><Search/></button><button className="round" onClick={locate} aria-label="تحديد موقعي"><LocateFixed/></button><button className="round" onClick={()=>load(coords[0],coords[1],place)} aria-label="تحديث"><RefreshCw/></button></div></header>
     {showSearch&&<div className="searchbar"><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCity()} placeholder="ابحث عن مدينة..."/><button onClick={searchCity}>بحث</button><button className="close" onClick={()=>setShowSearch(false)}><X/></button></div>}
     {error&&<div className="error">{error}</div>}
-    <section className="alert-panel glass"><div className="alert-copy"><AlertTriangle size={19}/><div><b>{severeMessage?'تنبيه طقس محتمل':'التنبيهات الجوية'}</b><span>{severeMessage||'راقب توقعات الرياح والعواصف والأمطار الشديدة.'}</span></div></div><button onClick={enableNotifications}><Bell size={15}/> تفعيل الإشعارات</button>{notice&&<small>{notice}</small>}{pushStatus&&<small>{pushStatus}</small>}</section>
+    <button className={`weather-alert-summary glass ${visibleOfficialAlerts.length?'has-alerts':''}`} onClick={()=>visibleOfficialAlerts[0]&&setSelectedWeatherAlert(visibleOfficialAlerts[0])} disabled={!visibleOfficialAlerts.length} aria-label="فتح التحذير الجوي">
+      <span className="weather-alert-icon"><AlertTriangle size={27}/></span><span className="weather-alert-text"><b>{visibleOfficialAlerts.length} {visibleOfficialAlerts.length===1?'Alert Now':'Alerts Now'}</b><strong>{visibleOfficialAlerts.length?visibleOfficialAlerts[0].severityLabel:'لا توجد تحذيرات جوية'}</strong></span><span className="weather-alert-chevron">›</span>
+    </button>
     <section className="hero glass">
       <div className="hero-top"><span className="pill"><MapPin size={14}/> {place}</span><span className="live-dot">مباشر</span></div>
       <div className="hero-main"><div><div className="temperature">{Math.round(current?.temperature_2m??0)}<sup>°</sup></div><div className="condition">{weatherLabel(current?.weather_code??2)}</div><div className="feels">المحسوسة {Math.round(current?.apparent_temperature??0)}°</div></div><div className="weather-art" aria-hidden="true">{iconFor(current?.weather_code??2)}</div></div>
@@ -359,7 +366,7 @@ export default function App(){
       {capLoading&&!officialAlerts.length&&<div className="cap-empty glass">جارٍ جلب التحذيرات الرسمية...</div>}
       {capError&&<div className="cap-error glass"><AlertTriangle size={17}/><span>{capError}</span></div>}
       {!capLoading&&!capError&&!officialAlerts.length&&<div className="cap-empty glass">لا توجد تحذيرات منشورة في الموجز الرسمي حالياً.</div>}
-      {visibleOfficialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق المشمولة:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      {visibleOfficialAlerts.map(alert=><article role="button" tabIndex={0} onClick={()=>setSelectedWeatherAlert(alert)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')setSelectedWeatherAlert(alert)}} className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق المشمولة:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
       {officialAlerts.length>0&&!visibleOfficialAlerts.length&&<div className="cap-empty glass">التحذيرات المنشورة حالياً لا تشمل الإحداثيات المحددة ضمن حدودها الجغرافية المسجلة في CAP.</div>}
       <div className="cap-history-tools"><button className="cap-history-toggle" onClick={()=>setShowAlertHistory(v=>!v)}>{showAlertHistory?'إخفاء سجل التحذيرات':'عرض سجل التحذيرات'} · {alertHistory.length}</button><span>يُحفظ محلياً على هذا الجهاز</span></div>
       {showAlertHistory&&<div className="cap-history-list">{alertHistory.length?alertHistory.map(alert=><article className="cap-history-item glass" key={alert.id}><b>{alert.title}</b><span>{alert.severityLabel} · {alert.areas.join('، ')||'النطاق غير محدد'}</span><small>{alert.sent||'وقت الإصدار غير متوفر'}</small></article>):<div className="cap-empty glass">لا يوجد سجل محفوظ بعد.</div>}</div>}
@@ -442,6 +449,7 @@ export default function App(){
       <p className="map-note">تنبيه: الإشعارات المجدولة مبنية على آخر توقع تم تحميله. التنبيه الموثوق عند إغلاق التطبيق يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ هذه الميزة ما زالت غير مفعّلة.</p>
     </section>
     <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
+    {selectedWeatherAlert&&<div className="modal-backdrop" onClick={()=>setSelectedWeatherAlert(null)}><div className="detail-modal glass weather-alert-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelectedWeatherAlert(null)}><X/></button><AlertTriangle size={30}/><h2>{selectedWeatherAlert.title}</h2><strong className="modal-value">{selectedWeatherAlert.severityLabel}</strong>{selectedWeatherAlert.areas.length>0&&<p><b>المناطق المشمولة:</b> {selectedWeatherAlert.areas.join('، ')}</p>}{selectedWeatherAlert.description&&<p>{selectedWeatherAlert.description}</p>}{selectedWeatherAlert.instruction&&<p><b>إرشادات السلامة:</b> {selectedWeatherAlert.instruction}</p>}<div className="cap-times">{selectedWeatherAlert.sent&&<span>الإصدار: {selectedWeatherAlert.sent}</span>}{selectedWeatherAlert.effective&&<span>البدء: {selectedWeatherAlert.effective}</span>}{selectedWeatherAlert.expires&&<span>الانتهاء: {selectedWeatherAlert.expires}</span>}</div>{selectedWeatherAlert.link&&<a href={selectedWeatherAlert.link} target="_blank" rel="noreferrer">المصدر الرسمي للتحذير</a>}</div></div>}
     {detail&&<div className="modal-backdrop" onClick={()=>setDetail(null)}><div className="detail-modal glass" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setDetail(null)}><X/></button>{tiles.filter(t=>t.key===detail).map(t=><div key={t.key}><t.icon size={30}/><h2>{t.title}</h2><strong className="modal-value">{t.value}</strong><p>{t.desc}</p>{detail==='air'&&<p>الملوثات المعروضة مأخوذة من واجهة جودة الهواء الحالية.</p>}</div>)}</div></div>}
     {loading&&<div className="loading"><RefreshCw className="spin"/> جارٍ تحديث بيانات الطقس...</div>}
   </main>
