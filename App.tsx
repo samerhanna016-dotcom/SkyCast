@@ -333,8 +333,12 @@ export default function App(){
     }
   }
   async function enableNotifications(){
-    await enableAlerts()
-    await enablePush()
+    try{
+      await enableAlerts()
+      setPushStatus('الإشعارات المحلية جُدولت حسب توقعات الطقس. إشعارات Push عند إغلاق التطبيق غير مفعّلة بعد، ولن نحاول تسجيل Firebase قبل اكتمال خدمة الإرسال الخلفية.')
+    }catch{
+      setNotice('تعذّر تفعيل الإشعارات. تحقق من أذونات الإشعارات في إعدادات الهاتف ثم حاول مجدداً.')
+    }
   }
   const bg=current?.weather_code!=null?(current.weather_code===0?'sunny':current.weather_code<=3?'cloudy':current.weather_code<=67?'rainy':'stormy'):'cloudy'
   return <main className={`app ${bg}`}>
