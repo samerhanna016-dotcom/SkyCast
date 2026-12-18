@@ -11,6 +11,22 @@ type Weather = {
   daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
+
+type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
+const CAP_FEED='https://climweb.med.gov.sy/api/cap/rss.xml'
+const capText=(node:Element|null,names:string[])=>{if(!node)return '';for(const n of names){const e=node.getElementsByTagNameNS('*',n)[0]??node.getElementsByTagName(n)[0];if(e?.textContent?.trim())return e.textContent.trim()}return ''}
+function parseCapFeed(xml:string):CapAlert[]{
+ const doc=new DOMParser().parseFromString(xml,'text/xml');if(doc.querySelector('parsererror'))throw new Error('Invalid CAP RSS')
+ return Array.from(doc.querySelectorAll('item')).map((item,i)=>{
+  const raw=capText(item,['encoded','description']);let cap:Document|null=null
+  if(raw.includes('<alert')||raw.includes('&lt;alert')){try{cap=new DOMParser().parseFromString(raw.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&'),'text/xml')}catch{}}
+  const root=cap?.documentElement??null,info=root?.getElementsByTagNameNS('*','info')[0]??null
+  const severity=info?capText(info,['severity']):'',areas=info?Array.from(info.getElementsByTagNameNS('*','area')).map(a=>capText(a,['areaDesc'])).filter(Boolean):[]
+  const title=(info?capText(info,['headline'])||capText(info,['event']):'')||capText(item,['title'])||'تحذير جوي رسمي'
+  return {id:(root&&capText(root,['identifier']))||capText(item,['link'])||title+i,title,event:info?capText(info,['event']):title,severity,severityLabel:severity==='Extreme'?'شديد جداً':severity==='Severe'?'شديد':severity==='Moderate'?'متوسط':severity==='Minor'?'محدود':severity||'غير محدد',areas,sent:root?capText(root,['sent']):capText(item,['pubDate']),effective:info?capText(info,['effective']):'',expires:info?capText(info,['expires']):'',description:info?capText(info,['description']):raw.replace(/<[^>]*>/g,' ').trim(),instruction:info?capText(info,['instruction']):'',link:capText(item,['link'])}
+ }).filter(a=>a.title).slice(0,20)
+}
+
 const weatherUrl = (lat:number, lon:number) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,is_day&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5&timezone=auto`
 const airUrl = (lat:number, lon:number) => `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto`
 const weatherLabel = (code:number) => code===0?'سماء صافية':code<=3?'غائم جزئياً':code<=48?'ضباب':code<=57?'رذاذ':code<=67?'مطر':code<=77?'ثلوج':code<=82?'زخات مطر':code<=86?'زخات ثلج':'عواصف رعدية'
@@ -90,6 +106,10 @@ export default function App(){
   const [notice,setNotice]=useState('')
   const [chartExpanded,setChartExpanded]=useState(false)
   const [clockNow,setClockNow]=useState(Date.now())
+  const [officialAlerts,setOfficialAlerts]=useState<CapAlert[]>([])
+  const [capLoading,setCapLoading]=useState(false)
+  const [capError,setCapError]=useState('')
+  const [capUpdated,setCapUpdated]=useState('')
 
   useEffect(()=>{const timer=window.setInterval(()=>setClockNow(Date.now()),30000);return()=>window.clearInterval(timer)},[])
 
@@ -101,7 +121,8 @@ export default function App(){
     }catch(e){setError('ما قدرنا نجيب البيانات حالياً. تأكد من اتصال الإنترنت وحاول مرة ثانية.')}
     finally{setLoading(false)}
   }
-  useEffect(()=>{locate()},[])
+  useEffect(()=>{locate();loadOfficialAlerts()},[])
+  async function loadOfficialAlerts(){setCapLoading(true);setCapError('');try{const response=await fetch(CAP_FEED,{cache:'no-store',headers:{Accept:'application/rss+xml, application/xml, text/xml'}});if(!response.ok)throw new Error('HTTP '+response.status);const alerts=parseCapFeed(await response.text());setOfficialAlerts(alerts);setCapUpdated(new Date().toLocaleString('ar'))}catch{setCapError('تعذّر جلب التحذيرات الرسمية حالياً. قد يمنع اتصال المصدر أو إعدادات الوصول قراءة الموجز؛ لا تعتبر ذلك دليلاً على عدم وجود خطر.')}finally{setCapLoading(false)}}
   async function locate(){
     try{
       let p
@@ -161,6 +182,16 @@ export default function App(){
       <div className="hero-top"><span className="pill"><MapPin size={14}/> {place}</span><span className="live-dot">مباشر</span></div>
       <div className="hero-main"><div><div className="temperature">{Math.round(current?.temperature_2m??0)}<sup>°</sup></div><div className="condition">{weatherLabel(current?.weather_code??2)}</div><div className="feels">المحسوسة {Math.round(current?.apparent_temperature??0)}°</div></div><div className="weather-art" aria-hidden="true">{iconFor(current?.weather_code??2)}</div></div>
       <div className="hero-bottom"><span>أعلى {Math.round(daily?.temperature_2m_max?.[0]??0)}°</span><span>أدنى {Math.round(daily?.temperature_2m_min?.[0]??0)}°</span><span>هطول {current?.precipitation??0} مم</span></div>
+    </section>
+
+    <section className="section official-alerts-section">
+      <div className="section-title"><div><span className="eyebrow">المصدر الرسمي السوري</span><h2>تحذيرات الطوارئ · CAP</h2></div><button className="cap-refresh" onClick={loadOfficialAlerts} disabled={capLoading}><RefreshCw size={15} className={capLoading?'spin':''}/> تحديث</button></div>
+      <div className="cap-source glass"><span>وزارة الطوارئ وإدارة الكوارث · ClimWeb</span><a href="https://climweb.med.gov.sy/api/cap/rss.xml" target="_blank" rel="noreferrer">فتح موجز التحذيرات الرسمي</a>{capUpdated&&<small>آخر تحديث: {capUpdated}</small>}</div>
+      {capLoading&&!officialAlerts.length&&<div className="cap-empty glass">جارٍ جلب التحذيرات الرسمية...</div>}
+      {capError&&<div className="cap-error glass"><AlertTriangle size={17}/><span>{capError}</span></div>}
+      {!capLoading&&!capError&&!officialAlerts.length&&<div className="cap-empty glass">لا توجد تحذيرات منشورة في الموجز الرسمي حالياً.</div>}
+      {officialAlerts.map(alert=><article className={`cap-alert glass cap-${alert.severity.toLowerCase()}`} key={alert.id}><div className="cap-alert-head"><div><b>{alert.title}</b><small>{alert.event}</small></div><span className="cap-severity">{alert.severityLabel}</span></div>{alert.areas.length>0&&<p><b>المناطق:</b> {alert.areas.join('، ')}</p>}{alert.description&&<p>{alert.description}</p>}{alert.instruction&&<p><b>إرشادات السلامة:</b> {alert.instruction}</p>}<div className="cap-times">{alert.sent&&<span>الإصدار: {alert.sent}</span>}{alert.effective&&<span>البدء: {alert.effective}</span>}{alert.expires&&<span>الانتهاء: {alert.expires}</span>}</div>{alert.link&&<a href={alert.link} target="_blank" rel="noreferrer">تفاصيل التحذير</a>}</article>)}
+      <p className="map-note">هذه التحذيرات من موجز CAP الرسمي. إذا تعذّر الاتصال بالمصدر، راجع القنوات الرسمية ولا تعتمد على التطبيق وحده.</p>
     </section>
     <section className="section">
       <div className="section-title"><div><span className="eyebrow">التوقعات</span><h2>توقعات 5 أيام</h2></div><span className="muted small">اضغط على يوم للتفاصيل</span></div>
