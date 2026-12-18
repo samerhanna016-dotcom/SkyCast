@@ -167,6 +167,7 @@ export default function App(){
     fetch(url,{signal:controller.signal}).then(response=>{if(!response.ok)throw new Error('Map weather unavailable');return response.json()}).then(payload=>{
       if(controller.signal.aborted)return
       const rows=Array.isArray(payload)?payload:[payload]
+      if(rows.length!==locations.length||rows.some((row:any)=>!row.hourly?.time?.length))throw new Error('Incomplete map forecast')
       const points=rows.map((row:any,index:number)=>{
         const times:string[]=row.hourly?.time??[]
         let nearest=0,best=Number.POSITIVE_INFINITY
