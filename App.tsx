@@ -202,7 +202,10 @@ export default function App(){
       if((window as any).Capacitor?.isNativePlatform?.()) p=await Geolocation.getCurrentPosition({enableHighAccuracy:true,timeout:15000})
       else { const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000}));p={coords:pos.coords} }
       await load(p.coords.latitude,p.coords.longitude,'موقعي الحالي')
-    }catch{setError('لم نتمكن من تحديد موقعك. فعّل إذن الموقع من إعدادات الجهاز.')}
+    }catch{
+      await load(33.5138,36.2765,'دمشق')
+      setError('لم نتمكن من تحديد موقعك. يعرض SkyCast طقس دمشق مؤقتاً؛ فعّل إذن الموقع أو ابحث عن مدينة أخرى.')
+    }
   }
   async function searchCity(){
     if(!query.trim())return
