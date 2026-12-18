@@ -133,7 +133,6 @@ export default function App(){
   const [showSearch,setShowSearch]=useState(false)
   const [notice,setNotice]=useState('')
   const [pushStatus,setPushStatus]=useState('')
-  const [pushToken,setPushToken]=useState('')
   const pushListenersReady=useRef(false)
   const [chartExpanded,setChartExpanded]=useState(false)
   const [clockNow,setClockNow]=useState(Date.now())
@@ -298,8 +297,7 @@ export default function App(){
       }
       if(!pushListenersReady.current){
         await PushNotifications.addListener('registration',token=>{
-          setPushToken(token.value)
-          setPushStatus('تم تسجيل جهازك لدى Firebase. بقي ربط رمز الجهاز بخادم إرسال التنبيهات.')
+          setPushStatus('تم تسجيل جهازك لدى Firebase (…'+token.value.slice(-6)+'). بقي ربط رمز الجهاز بخادم إرسال التنبيهات.')
         })
         await PushNotifications.addListener('registrationError',error=>{
           setPushStatus('فشل تسجيل Firebase: '+(error.error||'خطأ غير معروف'))
