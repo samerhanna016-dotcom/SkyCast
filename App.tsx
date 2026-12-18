@@ -421,7 +421,7 @@ export default function App(){
           </div>
         </div>
         <div className="map-wrap">
-          <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'calc(100dvh - 112px)':'300px',width:'100%'}}>
+          <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'100dvh':'300px',width:'100%'}}>
             <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
             {mapLayer!=='radar'&&mapPoints.map((point,index)=>{
               const value=mapLayer==='rain'||mapLayer==='both'?point.rain:mapLayer==='temperature'?point.temperature:point.wind
