@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Geolocation } from '@capacitor/geolocation'
 import { LocalNotifications } from '@capacitor/local-notifications'
+import { PushNotifications } from '@capacitor/push-notifications'
 import { MapContainer, TileLayer, Marker, Popup, CircleMarker, Tooltip, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, CloudRain, RefreshCw, Maximize2, Minimize2, Layers, Search, X, Bell, AlertTriangle } from 'lucide-react'
@@ -131,6 +132,9 @@ export default function App(){
   const [selectedHour,setSelectedHour]=useState<number|null>(null)
   const [showSearch,setShowSearch]=useState(false)
   const [notice,setNotice]=useState('')
+  const [pushStatus,setPushStatus]=useState('')
+  const [pushToken,setPushToken]=useState('')
+  const pushListenersReady=useRef(false)
   const [chartExpanded,setChartExpanded]=useState(false)
   const [clockNow,setClockNow]=useState(Date.now())
   const [officialAlerts,setOfficialAlerts]=useState<CapAlert[]>([])
@@ -278,7 +282,45 @@ export default function App(){
   async function enableAlerts(){
     if(!data){setNotice('انتظر حتى تكتمل بيانات الطقس ثم جرّب مرة ثانية.');return}
     const result = await scheduleWeatherAlerts(data, place)
-    setNotice(typeof result === 'number' ? `تمت جدولة ${result} تنبيه خلال الـ24 ساعة القادمة.` : result)
+    setNotice(typeof result === 'number' ? `تمت جدولة ${result} تنبيه محلي خلال الـ24 ساعة القادمة.` : result)
+  }
+  async function enablePush(){
+    if(!(window as any).Capacitor?.isNativePlatform?.()){
+      setPushStatus('تسجيل Push يحتاج نسخة Android مثبتة مع إعداد Firebase.')
+      return
+    }
+    try{
+      let permission=await PushNotifications.checkPermissions()
+      if(permission.receive!=='granted')permission=await PushNotifications.requestPermissions()
+      if(permission.receive!=='granted'){
+        setPushStatus('لم يتم منح إذن الإشعارات. فعّله من إعدادات Android.')
+        return
+      }
+      if(!pushListenersReady.current){
+        await PushNotifications.addListener('registration',token=>{
+          setPushToken(token.value)
+          setPushStatus('تم تسجيل جهازك لدى Firebase. بقي ربط رمز الجهاز بخادم إرسال التنبيهات.')
+        })
+        await PushNotifications.addListener('registrationError',error=>{
+          setPushStatus('فشل تسجيل Firebase: '+(error.error||'خطأ غير معروف'))
+        })
+        await PushNotifications.addListener('pushNotificationReceived',notification=>{
+          setPushStatus('وصل إشعار Push: '+(notification.title||'تنبيه جديد'))
+        })
+        await PushNotifications.addListener('pushNotificationActionPerformed',action=>{
+          setPushStatus('تم فتح إشعار: '+(action.notification.title||'تنبيه SkyCast'))
+        })
+        pushListenersReady.current=true
+      }
+      setPushStatus('جارٍ تسجيل الجهاز لدى Firebase...')
+      await PushNotifications.register()
+    }catch{
+      setPushStatus('تعذّر تسجيل Push. تأكد من إعداد Firebase وملف google-services.json.')
+    }
+  }
+  async function enableNotifications(){
+    await enableAlerts()
+    await enablePush()
   }
   const bg=current?.weather_code!=null?(current.weather_code===0?'sunny':current.weather_code<=3?'cloudy':current.weather_code<=67?'rainy':'stormy'):'cloudy'
   return <main className={`app ${bg}`}>
@@ -286,7 +328,7 @@ export default function App(){
     <header className="topbar"><div><div className="eyebrow">SKYCAST WEATHER</div><h1>{place}</h1><p className="muted">توقعات دقيقة حولك</p></div><div className="head-actions"><button className="round" onClick={()=>setShowSearch(true)} aria-label="بحث"><Search/></button><button className="round" onClick={locate} aria-label="تحديد موقعي"><LocateFixed/></button><button className="round" onClick={()=>load(coords[0],coords[1],place)} aria-label="تحديث"><RefreshCw/></button></div></header>
     {showSearch&&<div className="searchbar"><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCity()} placeholder="ابحث عن مدينة..."/><button onClick={searchCity}>بحث</button><button className="close" onClick={()=>setShowSearch(false)}><X/></button></div>}
     {error&&<div className="error">{error}</div>}
-    <section className="alert-panel glass"><div className="alert-copy"><AlertTriangle size={19}/><div><b>{severeMessage?'تنبيه طقس محتمل':'التنبيهات الجوية'}</b><span>{severeMessage||'راقب توقعات الرياح والعواصف والأمطار الشديدة.'}</span></div></div><button onClick={enableAlerts}><Bell size={15}/> تفعيل الإشعارات</button>{notice&&<small>{notice}</small>}</section>
+    <section className="alert-panel glass"><div className="alert-copy"><AlertTriangle size={19}/><div><b>{severeMessage?'تنبيه طقس محتمل':'التنبيهات الجوية'}</b><span>{severeMessage||'راقب توقعات الرياح والعواصف والأمطار الشديدة.'}</span></div></div><button onClick={enableNotifications}><Bell size={15}/> تفعيل الإشعارات</button>{notice&&<small>{notice}</small>}{pushStatus&&<small>{pushStatus}</small>}</section>
     <section className="hero glass">
       <div className="hero-top"><span className="pill"><MapPin size={14}/> {place}</span><span className="live-dot">مباشر</span></div>
       <div className="hero-main"><div><div className="temperature">{Math.round(current?.temperature_2m??0)}<sup>°</sup></div><div className="condition">{weatherLabel(current?.weather_code??2)}</div><div className="feels">المحسوسة {Math.round(current?.apparent_temperature??0)}°</div></div><div className="weather-art" aria-hidden="true">{iconFor(current?.weather_code??2)}</div></div>
