@@ -234,12 +234,28 @@ export default function App(){
   async function locate(){
     try{
       let p
-      if((window as any).Capacitor?.isNativePlatform?.()) p=await Geolocation.getCurrentPosition({enableHighAccuracy:true,timeout:15000})
-      else { const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000}));p={coords:pos.coords} }
+      if((window as any).Capacitor?.isNativePlatform?.()){
+        let permission=await Geolocation.checkPermissions()
+        if(permission.location!=='granted'&&permission.coarseLocation!=='granted'){
+          permission=await Geolocation.requestPermissions()
+        }
+        if(permission.location!=='granted'&&permission.coarseLocation!=='granted') throw new Error('LOCATION_PERMISSION_DENIED')
+        p=await Geolocation.getCurrentPosition({enableHighAccuracy:false,timeout:25000,maximumAge:60000})
+      }else{
+        const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:false,timeout:25000,maximumAge:60000}))
+        p={coords:pos.coords}
+      }
       await load(p.coords.latitude,p.coords.longitude,'موقعي الحالي')
-    }catch{
+    }catch(e){
       await load(33.5138,36.2765,'دمشق')
-      setError('لم نتمكن من تحديد موقعك. يعرض SkyCast طقس دمشق مؤقتاً؛ فعّل إذن الموقع أو ابحث عن مدينة أخرى.')
+      const reason=e instanceof Error?e.message:String(e)
+      if(reason==='LOCATION_PERMISSION_DENIED'||reason.toLowerCase().includes('denied')){
+        setError('إذن الموقع غير مفعّل لـ SkyCast. افتح إعدادات الهاتف ← التطبيقات ← SkyCast ← الأذونات ← الموقع، واسمح أثناء استخدام التطبيق.')
+      }else if(reason.toLowerCase().includes('unavailable')||reason.toLowerCase().includes('location services')){
+        setError('خدمة تحديد الموقع متوقفة أو غير متاحة. فعّل موقع الجهاز ثم اضغط زر تحديد الموقع مجدداً.')
+      }else{
+        setError('تعذّر تحديد موقعك حالياً. تأكد من تشغيل موقع الجهاز ومنح SkyCast إذن الموقع، ثم اضغط زر تحديد الموقع مجدداً.')
+      }
     }
   }
   async function searchCity(){
