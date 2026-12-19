@@ -52,7 +52,7 @@ import java.util.Locale
 
 private data class Hour(val time:String,val temp:Float,val rain:Int,val code:Int,val wind:Float)
 private data class Day(val date:String,val high:Int,val low:Int,val code:Int,val rain:Int,val sunrise:String,val sunset:String,val uv:Double,val hourlyTemps:List<Float>,val hourlyRain:List<Int>,val hourlyTimes:List<String>)
-private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val aqi:Int,val pm25:Double,val pm10:Double,val ozone:Double,val hours:List<Hour>,val days:List<Day>)
+private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val isDay:Boolean,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val aqi:Int,val pm25:Double,val pm10:Double,val ozone:Double,val hours:List<Hour>,val days:List<Day>)
 
 class MainActivity : ComponentActivity() {
     private var weather by mutableStateOf<Weather?>(null)
@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
 private object WeatherApi {
     fun fetch(ctx:Context,lat:Double,lon:Double):Weather {
         val url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+
-            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl"+
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl"+
             "&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,visibility"+
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&forecast_days=10&timezone=auto"
         val c=URL(url).openConnection() as HttpURLConnection
@@ -126,11 +126,12 @@ private object WeatherApi {
             try { JSONObject(ac.inputStream.bufferedReader().use{it.readText()}).optJSONObject("current") ?: JSONObject() } finally { ac.disconnect() }
         }.getOrDefault(JSONObject())
         val code=now.getInt("weather_code")
-        return Weather(city,lat,lon,now.getDouble("temperature_2m").toInt(),now.getDouble("apparent_temperature").toInt(),code,describe(code),d.getJSONArray("temperature_2m_max").getDouble(0).toInt(),d.getJSONArray("temperature_2m_min").getDouble(0).toInt(),now.getInt("relative_humidity_2m"),now.getDouble("wind_speed_10m").toInt(),now.getInt("wind_direction_10m"),now.optDouble("wind_gusts_10m",0.0).toInt(),now.optDouble("pressure_msl",0.0).toInt(),h.getJSONArray("visibility").optDouble(startHour,10000.0).toFloat()/1000f,d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),d.getJSONArray("sunset").getString(0).substringAfter("T"),air.optDouble("european_aqi",-1.0).toInt(),air.optDouble("pm2_5",-1.0),air.optDouble("pm10",-1.0),air.optDouble("ozone",-1.0),hours,days)
+        return Weather(city,lat,lon,now.getDouble("temperature_2m").toInt(),now.getDouble("apparent_temperature").toInt(),code,now.optInt("is_day",1)==1,describe(code),d.getJSONArray("temperature_2m_max").getDouble(0).toInt(),d.getJSONArray("temperature_2m_min").getDouble(0).toInt(),now.getInt("relative_humidity_2m"),now.getDouble("wind_speed_10m").toInt(),now.getInt("wind_direction_10m"),now.optDouble("wind_gusts_10m",0.0).toInt(),now.optDouble("pressure_msl",0.0).toInt(),h.getJSONArray("visibility").optDouble(startHour,10000.0).toFloat()/1000f,d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),d.getJSONArray("sunset").getString(0).substringAfter("T"),air.optDouble("european_aqi",-1.0).toInt(),air.optDouble("pm2_5",-1.0),air.optDouble("pm10",-1.0),air.optDouble("ozone",-1.0),hours,days)
     }
 }
 private fun describe(c:Int)=when(c){0->"Clear sky";1->"Mainly clear";2->"Partly cloudy";3->"Overcast";45,48->"Fog";in 51..57->"Drizzle";in 61..67->"Rain";in 71..77->"Snow";in 80..82->"Rain showers";in 95..99->"Thunderstorm";else->"Cloudy"}
 private fun icon(c:Int)=when(c){0->"☀️";1->"🌤️";2->"⛅";3->"☁️";45,48->"🌫️";in 51..67->"🌧️";in 71..77->"❄️";in 80..82->"🌦️";in 95..99->"⛈️";else->"🌤️"}
+private fun weatherIcon(c:Int,isDay:Boolean)=if(!isDay && c in 0..2)"🌙" else icon(c)
 private fun direction(d:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((d+22)/45)%8]
 private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}
 private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(t)!!)}catch(_:Exception){t}
@@ -139,13 +140,13 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
     var map by remember{mutableStateOf(false)}
     if(map){WeatherMap(w,lat,lon){map=false};return}
     if(w==null){Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF173D65),Color(0xFF769BB3)))),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("🌦️",fontSize=64.sp);Text(if(loading)"Loading live weather…" else error ?: "Weather unavailable",color=Color.White);if(!loading)TextButton(onClick=refresh){Text("Retry",color=Color.White)}}};return}
-    val colors=when(w.code){0,1->listOf(Color(0xFF1764A0),Color(0xFF559BC2),Color(0xFFB8CBD2));in 95..99->listOf(Color(0xFF17263D),Color(0xFF344A66),Color(0xFF718395));in 51..82->listOf(Color(0xFF254C70),Color(0xFF527B99),Color(0xFFAABBC4));else->listOf(Color(0xFF355B7C),Color(0xFF7095AF),Color(0xFFB9C8D0))}
+    val colors=when{!w.isDay->listOf(Color(0xFF07162F),Color(0xFF1C3558),Color(0xFF394E6B));w.code==0||w.code==1->listOf(Color(0xFF1764A0),Color(0xFF559BC2),Color(0xFFB8CBD2));w.code in 95..99->listOf(Color(0xFF17263D),Color(0xFF344A66),Color(0xFF718395));w.code in 51..82->listOf(Color(0xFF254C70),Color(0xFF527B99),Color(0xFFAABBC4));else->listOf(Color(0xFF355B7C),Color(0xFF7095AF),Color(0xFFB9C8D0))}
     val anim=rememberInfiniteTransition(label="sky")
     val drift by anim.animateFloat(0f,1f,infiniteRepeatable(tween(9000,easing=LinearEasing),RepeatMode.Reverse),label="drift")
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors,androidx.compose.ui.geometry.Offset(0f,drift*700),androidx.compose.ui.geometry.Offset(800f,1000f)))){
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
-            item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(icon(w.code),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
+            item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(weatherIcon(w.code,w.isDay),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
             if(alerts.isNotEmpty()) item { AlertBanner(alerts) }
             item{Hourly(w.hours)}
             item{TenDay(w.days)}
