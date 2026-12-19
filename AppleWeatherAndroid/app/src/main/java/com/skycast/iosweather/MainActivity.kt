@@ -8,6 +8,8 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
@@ -61,13 +63,19 @@ class MainActivity : ComponentActivity() {
     private var alerts by mutableStateOf<List<WeatherAlert>>(emptyList())
     private var lat=34.73
     private var lon=36.71
-    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ result -> requestNotificationPermission(); if(result[Manifest.permission.ACCESS_FINE_LOCATION]==true || result[Manifest.permission.ACCESS_COARSE_LOCATION]==true) requestLocation() else { error="Location permission is needed to use your current location."; loadWeather() } }
+    private var hasSavedLocation=false
+    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ result -> requestNotificationPermission(); if(result[Manifest.permission.ACCESS_FINE_LOCATION]==true || result[Manifest.permission.ACCESS_COARSE_LOCATION]==true) requestLocation() else { if(!hasSavedLocation) error="Location permission denied. Showing the default location."; loadWeather() } }
     private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        val saved=getSharedPreferences("weather_location",Context.MODE_PRIVATE)
+        val savedLat=saved.getString("lat",null)?.toDoubleOrNull()
+        val savedLon=saved.getString("lon",null)?.toDoubleOrNull()
+        if(savedLat!=null && savedLon!=null){lat=savedLat;lon=savedLon;hasSavedLocation=true}
         setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,alerts,::refreshWeather,::requestLocation,lat,lon) } }
         WeatherAlertScheduler.schedule(this)
         loadAlerts()
+        if(hasSavedLocation) loadWeather()
         requestLocation()
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED) requestNotificationPermission()
     }
@@ -108,16 +116,27 @@ class MainActivity : ComponentActivity() {
         }
         if(!requested) {
             loading=false
-            error="Location is unavailable. Turn on GPS or network location, then try again."
+            if(!hasSavedLocation) error="Location is unavailable. Turn on GPS or network location, then try again."
             loadWeather()
-        } else loadWeather()
+        } else {
+            loadWeather()
+            Handler(mainLooper).postDelayed({
+                if(!received){runCatching { manager.removeUpdates(listener) };loading=false;if(!hasSavedLocation)error="Couldn't get your location. Check that GPS and location services are enabled."}
+            },20000L)
+        }
     }
     private fun loadWeather() {
         loading=true;error=null
         val a=lat;val b=lon
-        getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("lat",a.toString()).putString("lon",b.toString()).apply()
         lifecycleScope.launch {
-            try { weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)}; loadAlerts() }
+            try {
+                weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)}
+                weather?.let { current ->
+                    getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("city",current.city).apply()
+                    WeatherStatusNotification.show(this@MainActivity,current)
+                }
+                loadAlerts()
+            }
             catch(e:Exception){error=e.message ?: "Network error. Please try again."}
             finally {loading=false}
         }
