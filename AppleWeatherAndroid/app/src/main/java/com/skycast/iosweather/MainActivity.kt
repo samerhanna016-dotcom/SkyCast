@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                 weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)}
                 weather?.let { current ->
                     getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("city",current.city).apply()
-                    WeatherStatusNotification.show(this@MainActivity,current)
+                    WeatherStatusNotification.show(this@MainActivity,current.city,current.temp,current.desc)
                 }
                 loadAlerts()
             }
