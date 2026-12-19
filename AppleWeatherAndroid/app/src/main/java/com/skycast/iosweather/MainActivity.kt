@@ -55,7 +55,6 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
 import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.views.overlay.TilesOverlay
@@ -341,7 +340,6 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
     var searchError by remember{mutableStateOf("")}
     var activeLayer by remember{mutableStateOf("Rain")}
     var nativeMap by remember{mutableStateOf<MapView?>(null)}
-    var searchMarker by remember{mutableStateOf<Marker?>(null)}
     var radarOverlay by remember{mutableStateOf<org.osmdroid.views.overlay.TilesOverlay?>(null)}
     val weatherOverlays=remember{mutableStateListOf<org.osmdroid.views.overlay.Overlay>()}
     val scope=rememberCoroutineScope()
@@ -425,9 +423,7 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
                     if(result==null)searchError="ما لقينا المنطقة، جرّب اسم تاني أو تأكد من الإنترنت"
                     else{
                         searchError="";placeLabel=result.second;displayTemp=result.third
-                        nativeMap?.let{map->map.controller.animateTo(result.first);map.controller.setZoom(8.0);searchMarker?.let{map.overlays.remove(it)}
-                            searchMarker=Marker(map).apply{position=result.first;title=result.second;setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_BOTTOM)}
-                            map.overlays.add(searchMarker);map.invalidate();updateLayer(map,activeLayer,result.first)}
+                        nativeMap?.let{map->map.controller.animateTo(result.first);map.controller.setZoom(8.0);map.invalidate();updateLayer(map,activeLayer,result.first)}
                     }
                 }
             },shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=12.dp)){Text("Search")}
@@ -438,8 +434,24 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
         if(searchError.isNotBlank())Text(searchError,color=if(searchError=="Searching…")Color.White.copy(.75f)else Color(0xFFFFB4AB),fontSize=12.sp,modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp))
         Box(Modifier.weight(1f).fillMaxWidth()){
             AndroidView(modifier=Modifier.fillMaxSize(),factory={ctx->
-                Configuration.getInstance().userAgentValue="com.skycast.iosweather"
-                MapView(ctx).apply{setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true);controller.setZoom(6.5);controller.setCenter(GeoPoint(lat,lon));nativeMap=this}
+                val config=Configuration.getInstance()
+                config.userAgentValue="SamerWeather/1.0 (Android)"
+                val tileCache=java.io.File(ctx.cacheDir,"osmdroid/tiles")
+                tileCache.mkdirs()
+                config.osmdroidBasePath=java.io.File(ctx.cacheDir,"osmdroid")
+                config.osmdroidTileCache=tileCache
+                MapView(ctx).apply{
+                    setTileSource(TileSourceFactory.MAPNIK)
+                    setUseDataConnection(true)
+                    setMultiTouchControls(true)
+                    setTilesScaledToDpi(false)
+                    minZoomLevel=2.0
+                    maxZoomLevel=18.0
+                    controller.setZoom(6.5)
+                    controller.setCenter(GeoPoint(lat,lon))
+                    onResume()
+                    nativeMap=this
+                }
             },update={map->map.invalidate()})
             Row(Modifier.align(Alignment.TopStart).padding(12.dp).background(Color(0xEE14283B),RoundedCornerShape(14.dp)).padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){Text(displayTemp+"°",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)}
             Text(placeLabel,color=Color.White,fontSize=12.sp,modifier=Modifier.align(Alignment.BottomCenter).padding(10.dp).background(Color(0xDD14283B),RoundedCornerShape(10.dp)).padding(horizontal=12.dp,vertical=7.dp))
