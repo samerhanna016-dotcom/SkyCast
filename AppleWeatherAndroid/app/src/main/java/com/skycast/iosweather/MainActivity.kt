@@ -56,6 +56,10 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.views.overlay.Polygon
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 
@@ -338,47 +342,67 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
     var activeLayer by remember{mutableStateOf("Rain")}
     var nativeMap by remember{mutableStateOf<MapView?>(null)}
     var searchMarker by remember{mutableStateOf<Marker?>(null)}
-    val weatherMarkers=remember{mutableStateListOf<Marker>()}
+    var radarOverlay by remember{mutableStateOf<org.osmdroid.views.overlay.TilesOverlay?>(null)}
+    val weatherOverlays=remember{mutableStateListOf<org.osmdroid.views.overlay.Overlay>()}
     val scope=rememberCoroutineScope()
-    fun updateLayer(target:MapView, mode:String, center:GeoPoint) {
-        scope.launch {
-            val result=withContext(Dispatchers.IO) {
-                runCatching {
-                    val offsets=listOf(-0.35,0.0,0.35)
-                    val points=offsets.flatMap { dy -> offsets.map { dx -> GeoPoint((center.latitude+dy).coerceIn(-85.0,85.0),(center.longitude+dx).coerceIn(-180.0,180.0)) } }
-                    val lats=points.joinToString(","){it.latitude.toString()}
-                    val lons=points.joinToString(","){it.longitude.toString()}
-                    val vars=when(mode){"Rain"->"precipitation,precipitation_probability";"Wind"->"wind_speed_10m,wind_direction_10m";else->"temperature_2m"}
-                    val url="https://api.open-meteo.com/v1/forecast?latitude="+URLEncoder.encode(lats,"UTF-8")+"&longitude="+URLEncoder.encode(lons,"UTF-8")+"&current="+vars+"&timezone=auto"
-                    val conn=(URL(url).openConnection() as HttpURLConnection).apply{connectTimeout=12000;readTimeout=12000}
-                    val json=org.json.JSONArray(conn.inputStream.bufferedReader().use{it.readText()})
-                    conn.disconnect()
-                    points.mapIndexedNotNull { i,p ->
-                        val current=json.optJSONObject(i)?.optJSONObject("current") ?: return@mapIndexedNotNull null
-                        val title=when(mode) {
-                            "Rain" -> "Rain: "+current.optDouble("precipitation",0.0)+" mm · chance "+current.optInt("precipitation_probability",0)+"%"
-                            "Wind" -> "Wind: "+current.optDouble("wind_speed_10m",0.0)+" km/h · "+current.optInt("wind_direction_10m")+"°"
-                            else -> "Temperature: "+current.optDouble("temperature_2m",Double.NaN)+" °C"
-                        }
-                        p to title
-                    }
-                }.getOrNull()
+    fun clearLayers(map:MapView){
+        weatherOverlays.forEach{map.overlays.remove(it)};weatherOverlays.clear()
+        radarOverlay?.let{map.overlays.remove(it)};radarOverlay=null
+    }
+    fun layerColor(value:Double,mode:String):Int{
+        val stops=listOf(0xFF3155C8.toInt(),0xFF20B7D5.toInt(),0xFF55C85A.toInt(),0xFFFFD34E.toInt(),0xFFE94B3C.toInt())
+        val min=if(mode=="Temperature")-10.0 else 0.0
+        val max=if(mode=="Temperature")40.0 else 80.0
+        val p=((value-min)/(max-min)).coerceIn(0.0,1.0)*(stops.size-1)
+        val i=p.toInt().coerceAtMost(stops.size-2);val t=(p-i).toFloat()
+        return android.graphics.Color.argb(115,
+            (android.graphics.Color.red(stops[i])*(1-t)+android.graphics.Color.red(stops[i+1])*t).toInt(),
+            (android.graphics.Color.green(stops[i])*(1-t)+android.graphics.Color.green(stops[i+1])*t).toInt(),
+            (android.graphics.Color.blue(stops[i])*(1-t)+android.graphics.Color.blue(stops[i+1])*t).toInt())
+    }
+    fun updateLayer(target:MapView,mode:String,center:GeoPoint){
+        scope.launch{
+            clearLayers(target)
+            if(mode=="Rain"){
+                val frame=withContext(Dispatchers.IO){runCatching{
+                    val c=(URL("https://api.rainviewer.com/public/weather-maps.json").openConnection() as HttpURLConnection).apply{connectTimeout=12000;readTimeout=12000}
+                    val root=JSONObject(c.inputStream.bufferedReader().use{it.readText()});c.disconnect()
+                    val frames=root.getJSONObject("radar").getJSONArray("past")
+                    val path=frames.getJSONObject(frames.length()-1).getString("path")
+                    root.getString("host")+path+"/256/"
+                }.getOrNull()}
+                if(frame==null){searchError="تعذر تحميل رادار المطر";return@launch}
+                val source=org.osmdroid.tileprovider.tilesource.XYTileSource("RainViewer",0,12,256,".png",arrayOf(frame))
+                val provider=org.osmdroid.tileprovider.MapTileProviderBasic(target.context,source)
+                val overlay=org.osmdroid.views.overlay.TilesOverlay(provider,target.context)
+                radarOverlay=overlay;target.overlays.add(overlay);target.invalidate();searchError=""
+                return@launch
             }
-            if(result==null) { searchError="تعذر تحميل طبقة الطقس، تحقق من الإنترنت"; return@launch }
-            target.overlays.removeAll(weatherMarkers)
-            weatherMarkers.clear()
-            result.forEach { (point,title) ->
-                val marker=Marker(target).apply {
-                    position=point
-                    setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_CENTER)
-                    this.title=title
-                    snippet=mode
+            val bounds=target.boundingBox
+            val north=bounds.latNorth;val south=bounds.latSouth;val east=bounds.lonEast;val west=bounds.lonWest
+            val rows=12;val cols=12
+            val points=(0..rows).flatMap{r->(0..cols).map{c->GeoPoint(north-(north-south)*r/rows,west+(east-west)*c/cols)}}
+            val values=withContext(Dispatchers.IO){runCatching{
+                val lats=points.joinToString(","){it.latitude.toString()}
+                val lons=points.joinToString(","){it.longitude.toString()}
+                val variable=if(mode=="Temperature")"temperature_2m" else "wind_speed_10m"
+                val request="https://api.open-meteo.com/v1/forecast?latitude="+URLEncoder.encode(lats,"UTF-8")+"&longitude="+URLEncoder.encode(lons,"UTF-8")+"&current="+variable+"&timezone=auto"
+                val c=(URL(request).openConnection() as HttpURLConnection).apply{connectTimeout=15000;readTimeout=15000}
+                val data=org.json.JSONArray(c.inputStream.bufferedReader().use{it.readText()});c.disconnect()
+                (0 until data.length()).map{idx->data.getJSONObject(idx).getJSONObject("current").getDouble(variable)}
+            }.getOrNull()}
+            if(values==null){searchError="تعذر تحميل طبقة الطقس";return@launch}
+            for(r in 0 until rows)for(c in 0 until cols){
+                val i=r*(cols+1)+c
+                val corners=listOf(points[i],points[i+1],points[i+cols+2],points[i+cols+1])
+                val value=(values[i]+values[i+1]+values[i+cols+1]+values[i+cols+2])/4.0
+                val polygon=org.osmdroid.views.overlay.Polygon().apply{
+                    points=corners;fillColor=layerColor(value,mode)
+                    strokeColor=android.graphics.Color.TRANSPARENT;strokeWidth=0f
                 }
-                weatherMarkers.add(marker)
-                target.overlays.add(marker)
+                weatherOverlays.add(polygon);target.overlays.add(polygon)
             }
-            target.invalidate()
-            searchError=""
+            target.invalidate();searchError=""
         }
     }
     Column(Modifier.fillMaxSize().background(Color(0xFF101C2B))){
@@ -387,27 +411,23 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
             OutlinedTextField(value=searchText,onValueChange={searchText=it;searchError=""},modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Search city or village")},shape=RoundedCornerShape(14.dp),colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Color.White,focusedBorderColor=Color(0xFF5BA8D8),unfocusedBorderColor=Color.White.copy(.45f),focusedPlaceholderColor=Color.White.copy(.55f),unfocusedPlaceholderColor=Color.White.copy(.55f)))
             Button(onClick={
                 val query=searchText.trim()
-                if(query.isNotEmpty()) scope.launch {
+                if(query.isNotEmpty())scope.launch{
                     searchError="Searching…"
                     val result=withContext(Dispatchers.IO){runCatching{
                         val encoded=URLEncoder.encode(query,"UTF-8")
                         val connection=(URL("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encoded).openConnection() as HttpURLConnection).apply{connectTimeout=12000;readTimeout=12000;setRequestProperty("User-Agent","SamerWeather/1.0");setRequestProperty("Accept-Language","ar,en")}
                         val item=org.json.JSONArray(connection.inputStream.bufferedReader().use{it.readText()}).optJSONObject(0) ?: error("Place not found")
                         val point=GeoPoint(item.getDouble("lat"),item.getDouble("lon"));val name=item.optString("display_name",query);connection.disconnect()
-                        val wc=(URL("https://api.open-meteo.com/v1/forecast?latitude=${point.latitude}&longitude=${point.longitude}&current=temperature_2m").openConnection() as HttpURLConnection).apply{connectTimeout=10000;readTimeout=10000}
+                        val wc=(URL("https://api.open-meteo.com/v1/forecast?latitude="+point.latitude+"&longitude="+point.longitude+"&current=temperature_2m").openConnection() as HttpURLConnection).apply{connectTimeout=10000;readTimeout=10000}
                         val temp=JSONObject(wc.inputStream.bufferedReader().use{it.readText()}).getJSONObject("current").optDouble("temperature_2m",Double.NaN);wc.disconnect()
-                        Triple(point,name,if(temp.isNaN()) "--" else temp.toInt().toString())
+                        Triple(point,name,if(temp.isNaN())"--" else temp.toInt().toString())
                     }.getOrNull()}
-                    if(result==null) searchError="ما لقينا المنطقة، جرّب اسم تاني أو تأكد من الإنترنت"
-                    else {
+                    if(result==null)searchError="ما لقينا المنطقة، جرّب اسم تاني أو تأكد من الإنترنت"
+                    else{
                         searchError="";placeLabel=result.second;displayTemp=result.third
-                        nativeMap?.let{map->
-                            map.controller.animateTo(result.first);map.controller.setZoom(9.0)
-                            searchMarker?.let{map.overlays.remove(it)}
+                        nativeMap?.let{map->map.controller.animateTo(result.first);map.controller.setZoom(8.0);searchMarker?.let{map.overlays.remove(it)}
                             searchMarker=Marker(map).apply{position=result.first;title=result.second;setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_BOTTOM)}
-                            map.overlays.add(searchMarker);map.invalidate()
-                            updateLayer(map,activeLayer,result.first)
-                        }
+                            map.overlays.add(searchMarker);map.invalidate();updateLayer(map,activeLayer,result.first)}
                     }
                 }
             },shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=12.dp)){Text("Search")}
@@ -415,23 +435,16 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("Rain","Temperature","Wind").forEach{mode->FilterChip(selected=activeLayer==mode,onClick={activeLayer=mode;nativeMap?.let{updateLayer(it,mode,GeoPoint(it.mapCenter.latitude,it.mapCenter.longitude))}},label={Text(mode)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99)))}
         }
-        if(searchError.isNotBlank()) Text(searchError,color=if(searchError=="Searching…")Color.White.copy(.75f) else Color(0xFFFFB4AB),fontSize=12.sp,modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp))
+        if(searchError.isNotBlank())Text(searchError,color=if(searchError=="Searching…")Color.White.copy(.75f)else Color(0xFFFFB4AB),fontSize=12.sp,modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp))
         Box(Modifier.weight(1f).fillMaxWidth()){
             AndroidView(modifier=Modifier.fillMaxSize(),factory={ctx->
                 Configuration.getInstance().userAgentValue="com.skycast.iosweather"
-                MapView(ctx).apply{
-                    setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true)
-                    controller.setZoom(6.5);controller.setCenter(GeoPoint(lat,lon));nativeMap=this
-                    addMapListener(object:org.osmdroid.events.MapListener{
-                        override fun onScroll(event:org.osmdroid.events.ScrollEvent?):Boolean{return false}
-                        override fun onZoom(event:org.osmdroid.events.ZoomEvent?):Boolean{return false}
-                    })
-                }
+                MapView(ctx).apply{setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true);controller.setZoom(6.5);controller.setCenter(GeoPoint(lat,lon));nativeMap=this}
             },update={map->map.invalidate()})
             Row(Modifier.align(Alignment.TopStart).padding(12.dp).background(Color(0xEE14283B),RoundedCornerShape(14.dp)).padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){Text(displayTemp+"°",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)}
             Text(placeLabel,color=Color.White,fontSize=12.sp,modifier=Modifier.align(Alignment.BottomCenter).padding(10.dp).background(Color(0xDD14283B),RoundedCornerShape(10.dp)).padding(horizontal=12.dp,vertical=7.dp))
         }
-        Text("OpenStreetMap · live weather grid from Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
+        Text("RainViewer radar · Open-Meteo weather layers · OpenStreetMap",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
     }
     LaunchedEffect(nativeMap){nativeMap?.let{updateLayer(it,activeLayer,GeoPoint(lat,lon))}}
     DisposableEffect(nativeMap){onDispose{nativeMap?.onPause();nativeMap?.onDetach();nativeMap=null}}
