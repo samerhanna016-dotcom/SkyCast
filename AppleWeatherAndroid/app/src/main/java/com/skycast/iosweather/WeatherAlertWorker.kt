@@ -92,7 +92,7 @@ object WeatherAlertScheduler {
 
 class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     override suspend fun doWork():Result=try {
-        val alerts=WeatherAlertSource.fetch()+WeatherHazardSource.fetch(applicationContext)
+        val alerts=runCatching{WeatherAlertSource.fetch()}.getOrDefault(emptyList())+runCatching{WeatherHazardSource.fetch(applicationContext)}.getOrDefault(emptyList())
         val prefs=applicationContext.getSharedPreferences("weather_alerts",Context.MODE_PRIVATE)
         val notified=(prefs.getStringSet("notified_alert_ids",emptySet()) ?: emptySet()).toMutableSet()
         alerts.filter{it.id !in notified}.forEach{alert->if(notifyWeatherAlert(alert))notified.add(alert.id)}
