@@ -131,7 +131,8 @@ private object WeatherApi {
 private fun describe(c:Int)=when(c){0->"Clear sky";1->"Mainly clear";2->"Partly cloudy";3->"Overcast";45,48->"Fog";in 51..57->"Drizzle";in 61..67->"Rain";in 71..77->"Snow";in 80..82->"Rain showers";in 95..99->"Thunderstorm";else->"Cloudy"}
 private fun icon(c:Int)=when(c){0->"☀️";1->"🌤️";2->"⛅";3->"☁️";45,48->"🌫️";in 51..67->"🌧️";in 71..77->"❄️";in 80..82->"🌦️";in 95..99->"⛈️";else->"🌤️"}
 private fun direction(d:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((d+22)/45)%8]
-private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}\nprivate fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(t)!!)}catch(_:Exception){t}
+private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}
+private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(t)!!)}catch(_:Exception){t}
 
 @Composable private fun WeatherApp(w:Weather?,loading:Boolean,error:String?,alerts:List<WeatherAlert>,refresh:()->Unit,locate:()->Unit,lat:Double,lon:Double) {
     var map by remember{mutableStateOf(false)}
