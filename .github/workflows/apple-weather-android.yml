@@ -6,6 +6,9 @@ on:
       - 'AppleWeatherAndroid/**'
       - '.github/workflows/apple-weather-android.yml'
   workflow_dispatch:
+concurrency:
+  group: weather-android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
