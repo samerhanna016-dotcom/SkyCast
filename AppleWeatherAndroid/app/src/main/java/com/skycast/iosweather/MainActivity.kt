@@ -165,7 +165,7 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
             repeat(if(code in 95..99)65 else 42){i->
                 val x=(i*79f)%size.width
                 val y=(i*131f+phase*size.height*1.5f)%size.height
-                drawLine(Color.White.copy(if(code in 95..99).18f else .13f),androidx.compose.ui.geometry.Offset(x,y),androidx.compose.ui.geometry.Offset(x-4f,y+17f),strokeWidth=1.2.dp.toPx())
+                drawLine(Color.White.copy(if (code in 95..99) 0.18f else 0.13f),androidx.compose.ui.geometry.Offset(x,y),androidx.compose.ui.geometry.Offset(x-4f,y+17f),strokeWidth=1.2.dp.toPx())
             }
         }else if(code in 71..77 || code in 85..86){
             repeat(34){i->
@@ -177,7 +177,7 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
             repeat(5){i->
                 val x=((i*211f+phase*28f)%(size.width+180f))-90f
                 val y=100f+(i%3)*95f
-                drawCircle(Color.White.copy(.045f),radius=58.dp.toPx(),center=androidx.compose.ui.geometry.Offset(x,y))
+                drawCircle(Color.White.copy(0.045f),radius=58.dp.toPx(),center=androidx.compose.ui.geometry.Offset(x,y))
             }
         }
     }
