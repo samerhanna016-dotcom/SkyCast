@@ -97,7 +97,7 @@ object WeatherStatusNotification {
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26 && manager.getNotificationChannel(CHANNEL_ID)==null) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"Current weather",NotificationManager.IMPORTANCE_LOW).apply {
-                description="Persistent current weather and temperature"
+                this.description="Persistent current weather and temperature"
                 setShowBadge(false)
             })
         }
