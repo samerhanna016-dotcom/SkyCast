@@ -335,9 +335,52 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
     var displayTemp by remember{mutableStateOf(w?.temp?.toString() ?: "--")}
     var placeLabel by remember{mutableStateOf(w?.city ?: "Current location")}
     var searchError by remember{mutableStateOf("")}
+    var activeLayer by remember{mutableStateOf("Rain")}
     var nativeMap by remember{mutableStateOf<MapView?>(null)}
     var searchMarker by remember{mutableStateOf<Marker?>(null)}
+    val weatherMarkers=remember{mutableStateListOf<Marker>()}
     val scope=rememberCoroutineScope()
+    fun updateLayer(target:MapView, mode:String, center:GeoPoint) {
+        scope.launch {
+            val result=withContext(Dispatchers.IO) {
+                runCatching {
+                    val offsets=listOf(-0.35,0.0,0.35)
+                    val points=offsets.flatMap { dy -> offsets.map { dx -> GeoPoint((center.latitude+dy).coerceIn(-85.0,85.0),(center.longitude+dx).coerceIn(-180.0,180.0)) } }
+                    val lats=points.joinToString(","){it.latitude.toString()}
+                    val lons=points.joinToString(","){it.longitude.toString()}
+                    val vars=when(mode){"Rain"->"precipitation,precipitation_probability";"Wind"->"wind_speed_10m,wind_direction_10m";else->"temperature_2m"}
+                    val url="https://api.open-meteo.com/v1/forecast?latitude="+URLEncoder.encode(lats,"UTF-8")+"&longitude="+URLEncoder.encode(lons,"UTF-8")+"&current="+vars+"&timezone=auto"
+                    val conn=(URL(url).openConnection() as HttpURLConnection).apply{connectTimeout=12000;readTimeout=12000}
+                    val json=org.json.JSONArray(conn.inputStream.bufferedReader().use{it.readText()})
+                    conn.disconnect()
+                    points.mapIndexedNotNull { i,p ->
+                        val current=json.optJSONObject(i)?.optJSONObject("current") ?: return@mapIndexedNotNull null
+                        val title=when(mode) {
+                            "Rain" -> "Rain: "+current.optDouble("precipitation",0.0)+" mm · chance "+current.optInt("precipitation_probability",0)+"%"
+                            "Wind" -> "Wind: "+current.optDouble("wind_speed_10m",0.0)+" km/h · "+current.optInt("wind_direction_10m")+"°"
+                            else -> "Temperature: "+current.optDouble("temperature_2m",Double.NaN)+" °C"
+                        }
+                        p to title
+                    }
+                }.getOrNull()
+            }
+            if(result==null) { searchError="تعذر تحميل طبقة الطقس، تحقق من الإنترنت"; return@launch }
+            target.overlays.removeAll(weatherMarkers)
+            weatherMarkers.clear()
+            result.forEach { (point,title) ->
+                val marker=Marker(target).apply {
+                    position=point
+                    setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_CENTER)
+                    this.title=title
+                    snippet=mode
+                }
+                weatherMarkers.add(marker)
+                target.overlays.add(marker)
+            }
+            target.invalidate()
+            searchError=""
+        }
+    }
     Column(Modifier.fillMaxSize().background(Color(0xFF101C2B))){
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=close){Icon(Icons.Default.Close,null,tint=Color.White)};Text("Weather map",fontSize=20.sp,color=Color.White,fontWeight=FontWeight.SemiBold)}
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -346,60 +389,50 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
                 val query=searchText.trim()
                 if(query.isNotEmpty()) scope.launch {
                     searchError="Searching…"
-                    val result=withContext(Dispatchers.IO){
-                        runCatching {
-                            val encoded=URLEncoder.encode(query,"UTF-8")
-                            val connection=(URL("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encoded).openConnection() as HttpURLConnection).apply{
-                                connectTimeout=12000;readTimeout=12000;setRequestProperty("User-Agent","SamerWeather/1.0");setRequestProperty("Accept-Language","ar,en")
-                            }
-                            val body=connection.inputStream.bufferedReader().use{it.readText()}
-                            val item=org.json.JSONArray(body).optJSONObject(0) ?: error("Place not found")
-                            val p=GeoPoint(item.getDouble("lat"),item.getDouble("lon"))
-                            val name=item.optString("display_name",query)
-                            connection.disconnect()
-                            val weatherConnection=(URL("https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m").openConnection() as HttpURLConnection).apply{connectTimeout=10000;readTimeout=10000}
-                            val weatherJson=JSONObject(weatherConnection.inputStream.bufferedReader().use{it.readText()})
-                            val temp=weatherJson.getJSONObject("current").optDouble("temperature_2m",Double.NaN)
-                            weatherConnection.disconnect()
-                            Triple(p,name,if(temp.isNaN()) "--" else temp.toInt().toString())
-                        }.getOrNull()
-                    }
+                    val result=withContext(Dispatchers.IO){runCatching{
+                        val encoded=URLEncoder.encode(query,"UTF-8")
+                        val connection=(URL("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encoded).openConnection() as HttpURLConnection).apply{connectTimeout=12000;readTimeout=12000;setRequestProperty("User-Agent","SamerWeather/1.0");setRequestProperty("Accept-Language","ar,en")}
+                        val item=org.json.JSONArray(connection.inputStream.bufferedReader().use{it.readText()}).optJSONObject(0) ?: error("Place not found")
+                        val point=GeoPoint(item.getDouble("lat"),item.getDouble("lon"));val name=item.optString("display_name",query);connection.disconnect()
+                        val wc=(URL("https://api.open-meteo.com/v1/forecast?latitude=${point.latitude}&longitude=${point.longitude}&current=temperature_2m").openConnection() as HttpURLConnection).apply{connectTimeout=10000;readTimeout=10000}
+                        val temp=JSONObject(wc.inputStream.bufferedReader().use{it.readText()}).getJSONObject("current").optDouble("temperature_2m",Double.NaN);wc.disconnect()
+                        Triple(point,name,if(temp.isNaN()) "--" else temp.toInt().toString())
+                    }.getOrNull()}
                     if(result==null) searchError="ما لقينا المنطقة، جرّب اسم تاني أو تأكد من الإنترنت"
                     else {
-                        searchError=""
-                        placeLabel=result.second
-                        displayTemp=result.third
-                        nativeMap?.controller?.animateTo(result.first)
-                        nativeMap?.controller?.setZoom(9.0)
-                        searchMarker?.let{nativeMap?.overlays?.remove(it)}
+                        searchError="";placeLabel=result.second;displayTemp=result.third
                         nativeMap?.let{map->
+                            map.controller.animateTo(result.first);map.controller.setZoom(9.0)
+                            searchMarker?.let{map.overlays.remove(it)}
                             searchMarker=Marker(map).apply{position=result.first;title=result.second;setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_BOTTOM)}
                             map.overlays.add(searchMarker);map.invalidate()
+                            updateLayer(map,activeLayer,result.first)
                         }
                     }
                 }
             },shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=12.dp)){Text("Search")}
         }
-        if(searchError.isNotBlank()) Text(searchError,color=if(searchError.startsWith("Searching"))Color.White.copy(.75f) else Color(0xFFFFB4AB),fontSize=12.sp,modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            listOf("Rain","Temperature","Wind").forEach{mode->FilterChip(selected=activeLayer==mode,onClick={activeLayer=mode;nativeMap?.let{updateLayer(it,mode,GeoPoint(it.mapCenter.latitude,it.mapCenter.longitude))}},label={Text(mode)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99)))}
+        }
+        if(searchError.isNotBlank()) Text(searchError,color=if(searchError=="Searching…")Color.White.copy(.75f) else Color(0xFFFFB4AB),fontSize=12.sp,modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp))
         Box(Modifier.weight(1f).fillMaxWidth()){
             AndroidView(modifier=Modifier.fillMaxSize(),factory={ctx->
-                Configuration.getInstance().userAgentValue=ctx.packageName
+                Configuration.getInstance().userAgentValue="com.skycast.iosweather"
                 MapView(ctx).apply{
-                    setTileSource(TileSourceFactory.MAPNIK)
-                    setMultiTouchControls(true)
-                    controller.setZoom(6.5)
-                    controller.setCenter(GeoPoint(lat,lon))
-                    nativeMap=this
+                    setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true)
+                    controller.setZoom(6.5);controller.setCenter(GeoPoint(lat,lon));nativeMap=this
+                    addMapListener(object:org.osmdroid.events.MapListener{
+                        override fun onScroll(event:org.osmdroid.events.ScrollEvent?):Boolean{return false}
+                        override fun onZoom(event:org.osmdroid.events.ZoomEvent?):Boolean{return false}
+                    })
                 }
             },update={map->map.invalidate()})
-            Row(Modifier.align(Alignment.TopStart).padding(12.dp).background(Color(0xEE14283B),RoundedCornerShape(14.dp)).padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(displayTemp+"°",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
-            }
+            Row(Modifier.align(Alignment.TopStart).padding(12.dp).background(Color(0xEE14283B),RoundedCornerShape(14.dp)).padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){Text(displayTemp+"°",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)}
             Text(placeLabel,color=Color.White,fontSize=12.sp,modifier=Modifier.align(Alignment.BottomCenter).padding(10.dp).background(Color(0xDD14283B),RoundedCornerShape(10.dp)).padding(horizontal=12.dp,vertical=7.dp))
         }
-        Text("OpenStreetMap · Native Android map",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
+        Text("OpenStreetMap · live weather grid from Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
     }
-    DisposableEffect(nativeMap){
-        onDispose { nativeMap?.onPause(); nativeMap?.onDetach(); nativeMap=null }
-    }
+    LaunchedEffect(nativeMap){nativeMap?.let{updateLayer(it,activeLayer,GeoPoint(lat,lon))}}
+    DisposableEffect(nativeMap){onDispose{nativeMap?.onPause();nativeMap?.onDetach();nativeMap=null}}
 }
