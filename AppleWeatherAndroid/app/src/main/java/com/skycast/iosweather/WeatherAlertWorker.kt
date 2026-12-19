@@ -88,6 +88,38 @@ object WeatherHazardSource {
     }
 }
 
+object WeatherStatusNotification {
+    private const val CHANNEL_ID = "weather_status"
+    private const val NOTIFICATION_ID = 7101
+
+    fun show(context:Context, city:String, temperature:Int, description:String) {
+        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if(Build.VERSION.SDK_INT>=26 && manager.getNotificationChannel(CHANNEL_ID)==null) {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"Current weather",NotificationManager.IMPORTANCE_LOW).apply {
+                description="Persistent current weather and temperature"
+                setShowBadge(false)
+            })
+        }
+        val intent=Intent(context,MainActivity::class.java).apply { flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP }
+        val pending=PendingIntent.getActivity(context,NOTIFICATION_ID,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification=NotificationCompat.Builder(context,CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle("$city · $temperature°")
+            .setContentText(description)
+            .setSubText("Samer Weather")
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setContentIntent(pending)
+            .build()
+        try { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID,notification) } catch(_:SecurityException) {}
+    }
+}
+
 object WeatherAlertScheduler {
     fun schedule(context:Context) {
         val request=PeriodicWorkRequestBuilder<WeatherAlertWorker>(15,TimeUnit.MINUTES).build()
@@ -97,6 +129,7 @@ object WeatherAlertScheduler {
 
 class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     override suspend fun doWork():Result=try {
+        refreshWeatherStatus()
         val alerts=runCatching{WeatherAlertSource.fetch()}.getOrDefault(emptyList())+runCatching{WeatherHazardSource.fetch(applicationContext)}.getOrDefault(emptyList())
         val prefs=applicationContext.getSharedPreferences("weather_alerts",Context.MODE_PRIVATE)
         val notified=(prefs.getStringSet("notified_alert_ids",emptySet()) ?: emptySet()).toMutableSet()
@@ -104,6 +137,21 @@ class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorke
         prefs.edit().putStringSet("notified_alert_ids",notified).apply()
         Result.success()
     } catch(_:Exception) { Result.retry() }
+
+    private suspend fun refreshWeatherStatus() = withContext(Dispatchers.IO) {
+        val prefs=applicationContext.getSharedPreferences("weather_location",Context.MODE_PRIVATE)
+        val lat=prefs.getString("lat","34.73") ?: "34.73"
+        val lon=prefs.getString("lon","36.71") ?: "36.71"
+        val endpoint="https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code&timezone=auto"
+        val connection=URL(endpoint).openConnection() as HttpURLConnection
+        connection.connectTimeout=12000;connection.readTimeout=12000
+        val current=try { JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getJSONObject("current") } finally { connection.disconnect() }
+        val temperature=current.getDouble("temperature_2m").toInt()
+        val code=current.optInt("weather_code",3)
+        val description=when(code){0->"سماء صافية";1->"صحو غالباً";2->"غائم جزئياً";3->"غائم";45,48->"ضباب";in 51..57->"رذاذ";in 61..67->"أمطار";in 71..77->"ثلوج";in 80..82->"زخات مطر";in 95..99->"عاصفة رعدية";else->"حالة الطقس الحالية"}
+        val city=prefs.getString("city","موقعك") ?: "موقعك"
+        WeatherStatusNotification.show(applicationContext,city,temperature,description)
+    }
 
     private fun notifyWeatherAlert(alert:WeatherAlert):Boolean {
         val context=applicationContext
