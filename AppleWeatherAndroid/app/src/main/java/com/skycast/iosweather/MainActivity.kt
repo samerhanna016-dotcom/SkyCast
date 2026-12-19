@@ -61,11 +61,11 @@ class MainActivity : ComponentActivity() {
     private var alerts by mutableStateOf<List<WeatherAlert>>(emptyList())
     private var lat=34.73
     private var lon=36.71
-    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ loadWeather(); requestNotificationPermission() }
+    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ result -> requestNotificationPermission(); if(result[Manifest.permission.ACCESS_FINE_LOCATION]==true || result[Manifest.permission.ACCESS_COARSE_LOCATION]==true) requestLocation() else { error="Location permission is needed to use your current location."; loadWeather() } }
     private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,alerts,::loadWeather,::requestLocation,lat,lon) } }
+        setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,alerts,::refreshWeather,::requestLocation,lat,lon) } }
         WeatherAlertScheduler.schedule(this)
         loadAlerts()
         requestLocation()
@@ -73,21 +73,44 @@ class MainActivity : ComponentActivity() {
     }
     private fun loadAlerts() { lifecycleScope.launch { val official=runCatching{WeatherAlertSource.fetch()}.getOrDefault(emptyList());val model=runCatching{WeatherHazardSource.fetch(this@MainActivity)}.getOrDefault(emptyList());alerts=official+model } }
     private fun requestNotificationPermission() { if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    private fun refreshWeather() {
+        val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+        val coarse=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
+        if(fine||coarse) requestLocation() else loadWeather()
+    }
     private fun requestLocation() {
         val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
         val coarse=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
         if(!fine&&!coarse){permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
         val manager=getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val last=runCatching { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
-        if(last!=null){lat=last.latitude;lon=last.longitude;loadWeather()}
-        else {
-            loadWeather()
-            try {
-                val provider=if(manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else LocationManager.GPS_PROVIDER
-                val listener=object:LocationListener { override fun onLocationChanged(location:Location){lat=location.latitude;lon=location.longitude;runCatching{manager.removeUpdates(this)};loadWeather()} }
-                manager.requestSingleUpdate(provider,listener,mainLooper)
-            } catch (_:Exception) {}
+        val providers=runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
+        val last=runCatching { providers.mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
+        if(last!=null && System.currentTimeMillis()-last.time<30*60*1000L) {
+            lat=last.latitude;lon=last.longitude;loadWeather();return
         }
+        loading=true
+        error=null
+        var received=false
+        val listener=object:LocationListener {
+            override fun onLocationChanged(location:Location) {
+                if(received)return
+                received=true
+                lat=location.latitude;lon=location.longitude
+                runCatching { manager.removeUpdates(this) }
+                loadWeather()
+            }
+        }
+        var requested=false
+        providers.forEach { provider ->
+            try { manager.requestLocationUpdates(provider,1000L,0f,listener,mainLooper);requested=true }
+            catch (_:SecurityException) {}
+            catch (_:Exception) {}
+        }
+        if(!requested) {
+            loading=false
+            error="Location is unavailable. Turn on GPS or network location, then try again."
+            loadWeather()
+        } else loadWeather()
     }
     private fun loadWeather() {
         loading=true;error=null
@@ -284,11 +307,20 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
         AndroidView(modifier=Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
             settings.javaScriptEnabled=true
             settings.domStorageEnabled=true
-            webViewClient=WebViewClient()
-            val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            settings.loadsImagesAutomatically=true
+            webViewClient=object:WebViewClient() {
+                override fun onPageFinished(view:WebView,url:String) { view.evaluateJavascript("if(window.map){setTimeout(()=>map.invalidateSize(true),350)}",null) }
+            }
+            val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" onerror="this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'"/>
             <style>html,body,#map{height:100%;width:100%;margin:0;background:#dce8ef}#timebar{position:absolute;z-index:999;bottom:18px;left:12px;right:12px;background:#17283ddd;color:white;border-radius:12px;padding:10px;font:13px sans-serif;text-align:center}</style></head>
-            <body><div id="map"></div><div id="timebar">Loading live weather layers…</div><script>
-            const map=L.map('map').setView([$lat,$lon],6);
+            <body><div id="map"></div><div id="timebar">Loading map engine…</div><script>
+            function loadLeaflet(sources,index){
+              if(index>=sources.length){document.getElementById('timebar').innerText='Map library could not load. Check your internet connection.';return;}
+              const script=document.createElement('script');script.src=sources[index];script.onload=initMap;script.onerror=()=>loadLeaflet(sources,index+1);document.head.appendChild(script);
+            }
+            function initMap(){
+            if(!window.L){document.getElementById('timebar').innerText='Map engine unavailable';return;}
+            window.map=L.map('map').setView([$lat,$lon],6);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
             L.marker([$lat,$lon]).addTo(map).bindPopup('Your location');
             window.activeMode='Rain';window.overlay=null;window.grid=L.layerGroup().addTo(map);window.frames=[];window.frameIndex=0;window.radarTimer=null;
@@ -341,6 +373,9 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
             };
             let moveTimer=null;map.on('moveend',()=>{if(window.activeMode!=='Rain'){clearTimeout(moveTimer);moveTimer=setTimeout(()=>window.loadWeatherGrid(window.activeMode),500);}});
             window.setWeatherLayer('Rain');
+            setTimeout(()=>map.invalidateSize(true),300);
+            }
+            loadLeaflet(['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js','https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'],0);
             </script></body></html>"""
             loadDataWithBaseURL("https://local.weather/",html,"text/html","UTF-8",null)
         }},update={view->view.evaluateJavascript("if(window.setWeatherLayer){window.setWeatherLayer('$layer')}",null)})
