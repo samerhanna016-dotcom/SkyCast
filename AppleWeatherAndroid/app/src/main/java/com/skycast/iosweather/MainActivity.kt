@@ -211,7 +211,7 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
     Column(Modifier.fillMaxSize().background(Color(0xFF101C2B))){
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=close){Icon(Icons.Default.Close,null,tint=Color.White)};Text("Weather map",fontSize=20.sp,color=Color.White,fontWeight=FontWeight.SemiBold)}
         Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("Rain","Temperature","Wind").forEach{FilterChip(selected=layer==it,onClick={layer=it},label={Text(it)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99))) }}
-        AndroidView(Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
+        AndroidView(modifier=Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
             settings.javaScriptEnabled=true
             settings.domStorageEnabled=true
             webViewClient=WebViewClient()
