@@ -166,7 +166,7 @@ private object WeatherApi {
             val indices=(0 until h.getJSONArray("time").length()).filter{h.getJSONArray("time").getString(it).startsWith(date)}
             Day(date,d.getJSONArray("temperature_2m_max").getDouble(i).toInt(),d.getJSONArray("temperature_2m_min").getDouble(i).toInt(),d.getJSONArray("weather_code").getInt(i),d.getJSONArray("precipitation_probability_max").getInt(i),d.getJSONArray("sunrise").getString(i).substringAfter("T"),d.getJSONArray("sunset").getString(i).substringAfter("T"),d.getJSONArray("uv_index_max").getDouble(i),indices.map{h.getJSONArray("temperature_2m").getDouble(it).toFloat()},indices.map{h.getJSONArray("precipitation_probability").getInt(it)},indices.map{h.getJSONArray("time").getString(it).substringAfter("T")})
         }
-        val city=try{@Suppress("DEPRECATION") android.location.Geocoder(ctx,Locale.getDefault()).getFromLocation(lat,lon,1)?.firstOrNull()?.locality ?: "Your location"}catch(_:Exception){"Your location"}
+        val city=try{@Suppress("DEPRECATION") android.location.Geocoder(ctx,Locale.getDefault()).getFromLocation(lat,lon,1)?.firstOrNull()?.let { it.subLocality ?: it.locality ?: it.subAdminArea ?: it.adminArea } ?: "Your location"}catch(_:Exception){"Your location"}
         val air=runCatching {
             val ac=URL("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=european_aqi,pm2_5,pm10,ozone&timezone=auto").openConnection() as HttpURLConnection
             ac.connectTimeout=12000;ac.readTimeout=12000
@@ -193,7 +193,7 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors,androidx.compose.ui.geometry.Offset(0f,drift*700),androidx.compose.ui.geometry.Offset(800f,1000f)))){
         WeatherParticles(w.code)
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
+            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){if(loading) CircularProgressIndicator(modifier=Modifier.size(20.dp),color=Color.White,strokeWidth=2.dp) else Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
             item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(weatherIcon(w.code,w.isDay),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
             if(alerts.isNotEmpty()) item { AlertBanner(alerts) }
             item{Hourly(w.hours)}
@@ -339,13 +339,13 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
             <style>html,body,#map{height:100%;width:100%;margin:0;background:#dce8ef}#timebar{position:absolute;z-index:999;bottom:18px;left:12px;right:12px;background:#17283ddd;color:white;border-radius:12px;padding:10px;font:13px sans-serif;text-align:center}</style></head>
             <body><div id="map"></div><div id="timebar">Loading map engine…</div><script>
             function loadLeaflet(sources,index){
-              if(index>=sources.length){document.getElementById('timebar').innerText='Map library could not load. Check your internet connection.';return;}
+              if(index>=sources.length){document.getElementById('timebar').innerText='Map library unavailable · showing basic map';document.getElementById('map').innerHTML='<iframe title="OpenStreetMap" style="border:0;width:100%;height:100%" src="https://www.openstreetmap.org/export/embed.html?bbox='+($lon-0.5)+','+($lat-0.35)+','+($lon+0.5)+','+($lat+0.35)+'&layer=mapnik&marker=$lat,$lon"></iframe>';return;}
               const script=document.createElement('script');script.src=sources[index];script.onload=initMap;script.onerror=()=>loadLeaflet(sources,index+1);document.head.appendChild(script);
             }
             function initMap(){
             if(!window.L){document.getElementById('timebar').innerText='Map engine unavailable';return;}
             window.map=L.map('map').setView([$lat,$lon],6);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+            window.baseTiles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);window.baseTiles.on('tileerror',function(){if(!window.baseFallback){window.baseFallback=true;map.removeLayer(window.baseTiles);window.baseTiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:18,attribution:'© OpenStreetMap © CARTO'}).addTo(map);}});
             L.marker([$lat,$lon]).addTo(map).bindPopup('Your location');
             window.activeMode='Rain';window.overlay=null;window.grid=L.layerGroup().addTo(map);window.frames=[];window.frameIndex=0;window.radarTimer=null;
             window.setWeatherLayer=function(mode){
