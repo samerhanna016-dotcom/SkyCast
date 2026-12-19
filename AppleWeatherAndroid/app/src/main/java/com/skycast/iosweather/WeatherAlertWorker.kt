@@ -66,16 +66,15 @@ class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorke
             val newest=alerts.first()
             val prefs=applicationContext.getSharedPreferences("weather_alerts",Context.MODE_PRIVATE)
             if(prefs.getString("last_notified_alert",null)!=newest.id) {
-                notifyWeatherAlert(newest)
-                prefs.edit().putString("last_notified_alert",newest.id).apply()
+                if(notifyWeatherAlert(newest)) prefs.edit().putString("last_notified_alert",newest.id).apply()
             }
         }
         Result.success()
     } catch(_:Exception) { Result.retry() }
 
-    private fun notifyWeatherAlert(alert:WeatherAlert) {
+    private fun notifyWeatherAlert(alert:WeatherAlert):Boolean {
         val context=applicationContext
-        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false
         val channelId="weather_alerts"
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26 && manager.getNotificationChannel(channelId)==null) {
@@ -89,6 +88,6 @@ class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorke
             .setContentText(alert.title)
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.title))
             .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(pending).build()
-        try { NotificationManagerCompat.from(context).notify(alert.id.hashCode(),notification) } catch(_:SecurityException) { }
+        return try { NotificationManagerCompat.from(context).notify(alert.id.hashCode(),notification); true } catch(_:SecurityException) { false }
     }
 }
