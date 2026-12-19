@@ -7,6 +7,9 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Build
+import android.content.Intent
+import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -49,20 +52,26 @@ import java.util.Locale
 
 private data class Hour(val time:String,val temp:Float,val rain:Int,val code:Int,val wind:Float)
 private data class Day(val date:String,val high:Int,val low:Int,val code:Int,val rain:Int,val sunrise:String,val sunset:String,val uv:Double)
-private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val hours:List<Hour>,val days:List<Day>)
+private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val aqi:Int,val pm25:Double,val pm10:Double,val ozone:Double,val hours:List<Hour>,val days:List<Day>)
 
 class MainActivity : ComponentActivity() {
     private var weather by mutableStateOf<Weather?>(null)
     private var loading by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
+    private var alerts by mutableStateOf<List<WeatherAlert>>(emptyList())
     private var lat=34.73
     private var lon=36.71
     private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ loadWeather() }
+    private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,::loadWeather,::requestLocation,lat,lon) } }
+        setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,alerts,::loadWeather,::requestLocation,lat,lon) } }
+        WeatherAlertScheduler.schedule(this)
+        loadAlerts()
+        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         requestLocation()
     }
+    private fun loadAlerts() { lifecycleScope.launch { alerts = runCatching { WeatherAlertSource.fetch() }.getOrDefault(emptyList()) } }
     private fun requestLocation() {
         val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
         val coarse=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -103,8 +112,13 @@ private object WeatherApi {
         val hours=(0 until minOf(24,h.getJSONArray("time").length())).map{i->Hour(h.getJSONArray("time").getString(i).substringAfter("T"),h.getJSONArray("temperature_2m").getDouble(i).toFloat(),h.getJSONArray("precipitation_probability").getInt(i),h.getJSONArray("weather_code").getInt(i),h.getJSONArray("wind_speed_10m").getDouble(i).toFloat())}
         val days=(0 until d.getJSONArray("time").length()).map{i->Day(d.getJSONArray("time").getString(i),d.getJSONArray("temperature_2m_max").getDouble(i).toInt(),d.getJSONArray("temperature_2m_min").getDouble(i).toInt(),d.getJSONArray("weather_code").getInt(i),d.getJSONArray("precipitation_probability_max").getInt(i),d.getJSONArray("sunrise").getString(i).substringAfter("T"),d.getJSONArray("sunset").getString(i).substringAfter("T"),d.getJSONArray("uv_index_max").getDouble(i))}
         val city=try{@Suppress("DEPRECATION") android.location.Geocoder(ctx,Locale.getDefault()).getFromLocation(lat,lon,1)?.firstOrNull()?.locality ?: "Your location"}catch(_:Exception){"Your location"}
+        val air=runCatching {
+            val ac=URL("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=european_aqi,pm2_5,pm10,ozone&timezone=auto").openConnection() as HttpURLConnection
+            ac.connectTimeout=12000;ac.readTimeout=12000
+            try { JSONObject(ac.inputStream.bufferedReader().use{it.readText()}).optJSONObject("current") ?: JSONObject() } finally { ac.disconnect() }
+        }.getOrDefault(JSONObject())
         val code=now.getInt("weather_code")
-        return Weather(city,lat,lon,now.getDouble("temperature_2m").toInt(),now.getDouble("apparent_temperature").toInt(),code,describe(code),d.getJSONArray("temperature_2m_max").getDouble(0).toInt(),d.getJSONArray("temperature_2m_min").getDouble(0).toInt(),now.getInt("relative_humidity_2m"),now.getDouble("wind_speed_10m").toInt(),now.getInt("wind_direction_10m"),now.optDouble("wind_gusts_10m",0.0).toInt(),now.optDouble("pressure_msl",0.0).toInt(),h.getJSONArray("visibility").optDouble(0,10000.0).toFloat()/1000f,d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),d.getJSONArray("sunset").getString(0).substringAfter("T"),hours,days)
+        return Weather(city,lat,lon,now.getDouble("temperature_2m").toInt(),now.getDouble("apparent_temperature").toInt(),code,describe(code),d.getJSONArray("temperature_2m_max").getDouble(0).toInt(),d.getJSONArray("temperature_2m_min").getDouble(0).toInt(),now.getInt("relative_humidity_2m"),now.getDouble("wind_speed_10m").toInt(),now.getInt("wind_direction_10m"),now.optDouble("wind_gusts_10m",0.0).toInt(),now.optDouble("pressure_msl",0.0).toInt(),h.getJSONArray("visibility").optDouble(0,10000.0).toFloat()/1000f,d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),d.getJSONArray("sunset").getString(0).substringAfter("T"),air.optDouble("european_aqi",-1.0).toInt(),air.optDouble("pm2_5",-1.0),air.optDouble("pm10",-1.0),air.optDouble("ozone",-1.0),hours,days)
     }
 }
 private fun describe(c:Int)=when(c){0->"Clear sky";1->"Mainly clear";2->"Partly cloudy";3->"Overcast";45,48->"Fog";in 51..57->"Drizzle";in 61..67->"Rain";in 71..77->"Snow";in 80..82->"Rain showers";in 95..99->"Thunderstorm";else->"Cloudy"}
@@ -112,7 +126,7 @@ private fun icon(c:Int)=when(c){0->"☀️";1->"🌤️";2->"⛅";3->"☁️";45
 private fun direction(d:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((d+22)/45)%8]
 private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}
 
-@Composable private fun WeatherApp(w:Weather?,loading:Boolean,error:String?,refresh:()->Unit,locate:()->Unit,lat:Double,lon:Double) {
+@Composable private fun WeatherApp(w:Weather?,loading:Boolean,error:String?,alerts:List<WeatherAlert>,refresh:()->Unit,locate:()->Unit,lat:Double,lon:Double) {
     var map by remember{mutableStateOf(false)}
     if(map){WeatherMap(w,lat,lon){map=false};return}
     if(w==null){Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF173D65),Color(0xFF769BB3)))),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("🌦️",fontSize=64.sp);Text(if(loading)"Loading live weather…" else error ?: "Weather unavailable",color=Color.White);if(!loading)TextButton(onClick=refresh){Text("Retry",color=Color.White)}}};return}
@@ -123,6 +137,7 @@ private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).for
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
             item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(icon(w.code),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
+            if(alerts.isNotEmpty()) item { AlertBanner(alerts) }
             item{Hourly(w.hours)}
             item{TenDay(w.days)}
             item{Details(w)}
@@ -172,9 +187,20 @@ private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).for
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("UV INDEX",String.format(Locale.US,"%.1f",w.uv),uvLabel(w.uv),Modifier.weight(1f));Metric("VISIBILITY",String.format(Locale.US,"%.1f km",w.visibility),"Estimate",Modifier.weight(1f))}
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("PRESSURE",w.pressure.toString()+" hPa","Sea-level",Modifier.weight(1f));Metric("SUNRISE",fmt(w.sunrise),"Local time",Modifier.weight(1f))}
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("SUNSET",fmt(w.sunset),"Local time",Modifier.weight(1f));Metric("DAYLIGHT","☀","Sunrise to sunset",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("AIR QUALITY",if(w.aqi>=0)w.aqi.toString()+" AQI" else "N/A",aqiLabel(w.aqi),Modifier.weight(1f));Metric("PM2.5",if(w.pm25>=0)String.format(Locale.US,"%.1f µg/m³",w.pm25)else"N/A","Fine particles",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("PM10",if(w.pm10>=0)String.format(Locale.US,"%.1f µg/m³",w.pm10)else"N/A","Particles",Modifier.weight(1f));Metric("OZONE",if(w.ozone>=0)String.format(Locale.US,"%.1f µg/m³",w.ozone)else"N/A","O₃",Modifier.weight(1f))}
     }
 }
 private fun uvLabel(v:Double)=when{v<3->"Low";v<6->"Moderate";v<8->"High";v<11->"Very high";else->"Extreme"}
+private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair";v<=60->"Moderate";v<=80->"Poor";v<=100->"Very poor";else->"Extremely poor"}
+@Composable private fun AlertBanner(alerts:List<WeatherAlert>){
+    var selected by remember{mutableStateOf<WeatherAlert?>(null)}
+    val context=androidx.compose.ui.platform.LocalContext.current
+    Surface(onClick={selected=alerts.first()},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),color=Color(0xFF9E3D35)){
+        Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Text("⚠",fontSize=28.sp);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(if(alerts.size==1)"1 alert new" else alerts.size.toString()+" alerts new",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp);Text(alerts.first().title,color=Color.White.copy(.9f),fontSize=12.sp,maxLines=2)};Text("›",color=Color.White,fontSize=26.sp)}
+    }
+    selected?.let { a->AlertDialog(onDismissRequest={selected=null},title={Text(a.title)},text={Column{Text(a.severity,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text(a.detail.take(1200))}},confirmButton={TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(a.url)))}){Text("Open official alert")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
+}
 @Composable private fun Metric(label:String,value:String,sub:String,modifier:Modifier){Column(modifier.background(Color.White.copy(.09f),RoundedCornerShape(16.dp)).padding(11.dp).heightIn(min=80.dp)){Text(label,color=Color.White.copy(.65f),fontSize=10.sp,fontWeight=FontWeight.Bold);Text(value,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=7.dp));Text(sub,color=Color.White.copy(.65f),fontSize=10.sp)}}
 @Composable private fun Graph(values:List<Float>,fixedMax:Float?){if(values.size<2)return;val min=if(fixedMax==null)(values.minOrNull()?:0f)-2 else 0f;val max=fixedMax ?: (values.maxOrNull()?:1f)+2;Canvas(Modifier.fillMaxWidth().height(75.dp).padding(top=10.dp)){val pts=values.mapIndexed{i,v->androidx.compose.ui.geometry.Offset(i*size.width/(values.size-1),size.height-((v-min)/(max-min).coerceAtLeast(1f)).coerceIn(0f,1f)*size.height)};val p=Path().apply{moveTo(pts.first().x,pts.first().y);pts.drop(1).forEach{lineTo(it.x,it.y)}};drawPath(p,Color(0xFFBCE9FF),style=Stroke(3.dp.toPx(),cap=StrokeCap.Round));pts.forEach{drawCircle(Color.White,3.dp.toPx(),it)}}}
 
