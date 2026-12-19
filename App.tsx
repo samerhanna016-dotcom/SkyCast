@@ -77,8 +77,8 @@ const ECMWF_MAP_LAYERS:Record<MapLayer,{name:string;description:string}>={
 function ECMWFWeatherLayer({layer,time,refresh,onError}:{layer:MapLayer;time:string;refresh:number;onError:(message:string)=>void}){
  const map=useMap()
  useEffect(()=>{
-  const overlay=L.tileLayer.wms('https://eccharts.ecmwf.int/wms/',{
-   token:'public',service:'WMS',request:'GetMap',version:'1.3.0',
+  const overlay=L.tileLayer.wms('https://eccharts.ecmwf.int/wms/?token=public',{
+   service:'WMS',request:'GetMap',version:'1.3.0',
    layers:ECMWF_MAP_LAYERS[layer].name,styles:'',format:'image/png',
    transparent:true,crs:L.CRS.EPSG3857,time
   })
@@ -137,8 +137,7 @@ async function scheduleWeatherAlerts(weather: Weather, placeName: string) {
     }
     return alerts.length
       ? `تمت جدولة ${alerts.length} تنبيه خلال الـ24 ساعة القادمة. يلزم تحديث الطقس لإعادة جدولة أي تغيّر جديد.`
-      : 'لا توجد حالياً تحذيرات تتجاوز حدود التنبيه خلال الـ24 ساعة القادمة.'
-  } catch (e) {
+      : 'لا توجد حالياً تحذيرات تتجاوز حدود التنبيه خلال الـ24 ساعة القادمة.'  } catch (e) {
     return 'تعذّر إعداد التنبيهات. تأكد من أذونات الإشعارات ثم أعد المحاولة.'
   }
 }
@@ -277,8 +276,7 @@ export default function App(){
     if(!(window as any).Capacitor?.isNativePlatform?.()){
       setPushStatus('تسجيل Push يحتاج نسخة Android مثبتة مع إعداد Firebase.')
       return
-    }
-    try{
+    }    try{
       let permission=await PushNotifications.checkPermissions()
       if(permission.receive!=='granted')permission=await PushNotifications.requestPermissions()
       if(permission.receive!=='granted'){
