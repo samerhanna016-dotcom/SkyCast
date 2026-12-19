@@ -144,6 +144,7 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
     val anim=rememberInfiniteTransition(label="sky")
     val drift by anim.animateFloat(0f,1f,infiniteRepeatable(tween(9000,easing=LinearEasing),RepeatMode.Reverse),label="drift")
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors,androidx.compose.ui.geometry.Offset(0f,drift*700),androidx.compose.ui.geometry.Offset(800f,1000f)))){
+        WeatherParticles(w.code)
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
             item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(weatherIcon(w.code,w.isDay),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
@@ -155,6 +156,33 @@ private fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).f
         }
     }
 }
+
+@Composable private fun WeatherParticles(code:Int){
+    val transition=rememberInfiniteTransition(label="weather-particles")
+    val phase by transition.animateFloat(0f,1f,infiniteRepeatable(tween(2600,easing=LinearEasing)),label="particle-phase")
+    Canvas(Modifier.fillMaxSize()){
+        if(code in 51..67 || code in 80..82 || code in 95..99){
+            repeat(if(code in 95..99)65 else 42){i->
+                val x=(i*79f)%size.width
+                val y=(i*131f+phase*size.height*1.5f)%size.height
+                drawLine(Color.White.copy(if(code in 95..99).18f else .13f),androidx.compose.ui.geometry.Offset(x,y),androidx.compose.ui.geometry.Offset(x-4f,y+17f),strokeWidth=1.2.dp.toPx())
+            }
+        }else if(code in 71..77 || code in 85..86){
+            repeat(34){i->
+                val x=(i*97f)%size.width
+                val y=(i*149f+phase*size.height)%size.height
+                drawCircle(Color.White.copy(.45f),radius=(1.5f+(i%3)),center=androidx.compose.ui.geometry.Offset(x,y))
+            }
+        }else if(code in 2..3){
+            repeat(5){i->
+                val x=((i*211f+phase*28f)%(size.width+180f))-90f
+                val y=100f+(i%3)*95f
+                drawCircle(Color.White.copy(.045f),radius=58.dp.toPx(),center=androidx.compose.ui.geometry.Offset(x,y))
+            }
+        }
+    }
+}
+
 @Composable private fun Card(content:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxWidth().background(Color.White.copy(.15f),RoundedCornerShape(24.dp)).padding(16.dp),content=content)}
 @Composable private fun Hourly(hours:List<Hour>){
     var mode by remember{mutableStateOf("Conditions")}
