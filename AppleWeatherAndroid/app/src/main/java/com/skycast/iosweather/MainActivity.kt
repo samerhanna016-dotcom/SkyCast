@@ -325,19 +325,29 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
 
 @Composable private fun WeatherMap(w:Weather?,lat:Double,lon:Double,close:()->Unit){
     var layer by remember{mutableStateOf("Rain")}
+    var searchText by remember{mutableStateOf("")}
+    var mapView by remember{mutableStateOf<WebView?>(null)}
     Column(Modifier.fillMaxSize().background(Color(0xFF101C2B))){
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=close){Icon(Icons.Default.Close,null,tint=Color.White)};Text("Weather map",fontSize=20.sp,color=Color.White,fontWeight=FontWeight.SemiBold)}
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(value=searchText,onValueChange={searchText=it},modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Search city or village")},shape=RoundedCornerShape(14.dp),colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Color.White,focusedBorderColor=Color(0xFF5BA8D8),unfocusedBorderColor=Color.White.copy(.45f),focusedPlaceholderColor=Color.White.copy(.55f),unfocusedPlaceholderColor=Color.White.copy(.55f)))
+            Button(onClick={val q=searchText.trim();if(q.isNotEmpty())mapView?.evaluateJavascript("window.searchPlace && window.searchPlace(\${JSONObject.quote(q)})",null)},shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=12.dp)){Text("Search")}
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("Rain","Temperature","Wind").forEach{FilterChip(selected=layer==it,onClick={layer=it},label={Text(it)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99))) }}
         AndroidView(modifier=Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
             settings.javaScriptEnabled=true
             settings.domStorageEnabled=true
             settings.loadsImagesAutomatically=true
+            settings.mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.useWideViewPort=true
+            settings.loadWithOverviewMode=true
+            mapView=this
             webViewClient=object:WebViewClient() {
-                override fun onPageFinished(view:WebView,url:String) { view.evaluateJavascript("if(window.map){setTimeout(()=>map.invalidateSize(true),350)}",null) }
+                override fun onPageFinished(view:WebView,url:String) { view.evaluateJavascript("if(window.map){setTimeout(()=>map.invalidateSize(true),700)}",null) }
             }
             val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" onerror="this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'"/>
-            <style>html,body,#map{height:100%;width:100%;margin:0;background:#dce8ef}#timebar{position:absolute;z-index:999;bottom:18px;left:12px;right:12px;background:#17283ddd;color:white;border-radius:12px;padding:10px;font:13px sans-serif;text-align:center}</style></head>
-            <body><div id="map"></div><div id="timebar">Loading map engine…</div><script>
+            <style>html,body{height:100%;width:100%;margin:0;padding:0;overflow:hidden;background:#dce8ef}#map{position:absolute;inset:0;height:100%;width:100%;background:#dce8ef;z-index:1}#timebar{position:absolute;z-index:999;bottom:18px;left:12px;right:12px;background:#17283ddd;color:white;border-radius:12px;padding:10px;font:13px sans-serif;text-align:center}#tempbadge{position:absolute;z-index:1000;top:14px;left:14px;background:#14283bea;color:#fff;border:1px solid #ffffff55;border-radius:14px;padding:9px 13px;font:700 19px sans-serif;box-shadow:0 2px 8px #0004}</style></head>
+            <body><div id="map"></div><div id="tempbadge">${w?.temp ?: "--"}°</div><div id="timebar">Loading map engine…</div><script>
             function loadLeaflet(sources,index){
               if(index>=sources.length){document.getElementById('timebar').innerText='Map library unavailable · showing basic map';document.getElementById('map').innerHTML='<iframe title="OpenStreetMap" style="border:0;width:100%;height:100%" src="https://www.openstreetmap.org/export/embed.html?bbox='+($lon-0.5)+','+($lat-0.35)+','+($lon+0.5)+','+($lat+0.35)+'&layer=mapnik&marker=$lat,$lon"></iframe>';return;}
               const script=document.createElement('script');script.src=sources[index];script.onload=initMap;script.onerror=()=>loadLeaflet(sources,index+1);document.head.appendChild(script);
@@ -346,7 +356,7 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
             if(!window.L){document.getElementById('timebar').innerText='Map engine unavailable';return;}
             window.map=L.map('map').setView([$lat,$lon],6);
             window.baseTiles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);window.baseTiles.on('tileerror',function(){if(!window.baseFallback){window.baseFallback=true;map.removeLayer(window.baseTiles);window.baseTiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:18,attribution:'© OpenStreetMap © CARTO'}).addTo(map);}});
-            L.marker([$lat,$lon]).addTo(map).bindPopup('Your location');
+            window.locationMarker=L.marker([$lat,$lon],{icon:L.divIcon({className:'',html:'<div style="background:#14283b;color:white;border:2px solid white;border-radius:12px;padding:5px 9px;font:bold 16px sans-serif">${w?.temp ?: "--"}°</div>',iconSize:[54,34],iconAnchor:[27,17]})}).addTo(map).bindPopup('Your location');
             window.activeMode='Rain';window.overlay=null;window.grid=L.layerGroup().addTo(map);window.frames=[];window.frameIndex=0;window.radarTimer=null;
             window.setWeatherLayer=function(mode){
               window.activeMode=mode;
@@ -394,6 +404,25 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
                 });
                 document.getElementById('timebar').innerText=mode+' · live model values · '+shown+' grid points · updates while panning';
               }).catch(()=>document.getElementById('timebar').innerText='Weather layer temporarily unavailable');
+            };
+            window.searchPlace=function(query){
+              document.getElementById('timebar').innerText='Searching for '+query+'…';
+              fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(query),{headers:{'Accept-Language':'en,ar'}})
+                .then(r=>{if(!r.ok)throw new Error('search');return r.json();})
+                .then(results=>{
+                  if(!results.length){document.getElementById('timebar').innerText='Place not found · try another name';return;}
+                  const place=results[0],p=[parseFloat(place.lat),parseFloat(place.lon)];
+                  map.setView(p,9);if(window.locationMarker)map.removeLayer(window.locationMarker);
+                  window.locationMarker=L.marker(p).addTo(map).bindPopup(place.display_name).openPopup();
+                  const u='https://api.open-meteo.com/v1/forecast?latitude='+p[0]+'&longitude='+p[1]+'&current=temperature_2m&timezone=auto';
+                  fetch(u).then(r=>r.json()).then(v=>{
+                    const temp=Math.round(v.current.temperature_2m);
+                    document.getElementById('tempbadge').innerText=temp+'°';
+                    window.locationMarker.setIcon(L.divIcon({className:'',html:'<div style="background:#14283b;color:white;border:2px solid white;border-radius:12px;padding:5px 9px;font:bold 16px sans-serif">'+temp+'°</div>',iconSize:[54,34],iconAnchor:[27,17]}));
+                    document.getElementById('timebar').innerText=place.display_name+' · '+temp+'°';
+                  }).catch(()=>{document.getElementById('timebar').innerText=place.display_name+' · weather temporarily unavailable';});
+                  if(window.activeMode!=='Rain')window.loadWeatherGrid(window.activeMode);
+                }).catch(()=>document.getElementById('timebar').innerText='Search unavailable · check internet connection');
             };
             let moveTimer=null;map.on('moveend',()=>{if(window.activeMode!=='Rain'){clearTimeout(moveTimer);moveTimer=setTimeout(()=>window.loadWeatherGrid(window.activeMode),500);}});
             window.setWeatherLayer('Rain');
