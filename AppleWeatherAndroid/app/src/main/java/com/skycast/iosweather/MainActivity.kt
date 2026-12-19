@@ -210,15 +210,66 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=close){Icon(Icons.Default.Close,null,tint=Color.White)};Text("Weather map",fontSize=20.sp,color=Color.White,fontWeight=FontWeight.SemiBold)}
         Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("Rain","Temperature","Wind").forEach{FilterChip(selected=layer==it,onClick={layer=it},label={Text(it)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99))) }}
         AndroidView(Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
-            settings.javaScriptEnabled=true;webViewClient=WebViewClient()
-            val temp=w?.temp?:0;val wind=w?.wind?:0;val dir=w?.dir?:0
-            val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body style="margin:0"><div id="map" style="height:100vh;width:100vw"></div><script>
-            const map=L.map('map').setView([$lat,$lon],6);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);L.marker([$lat,$lon]).addTo(map).bindPopup('Your location').openPopup();
-            if('$layer'==='Rain'){fetch('https://api.rainviewer.com/public/weather-maps.json').then(r=>r.json()).then(j=>{let a=j.radar.past||[];if(a.length){let f=a[a.length-1];L.tileLayer(j.host+'/v2/radar/'+f.time+'/256/{z}/{x}/{y}/2/1_1.png',{opacity:.65}).addTo(map)}})}
-            else{L.popup().setLatLng([$lat,$lon]).setContent('$temp °C · $wind km/h wind · direction $dir°').openOn(map)}
+            settings.javaScriptEnabled=true
+            settings.domStorageEnabled=true
+            webViewClient=WebViewClient()
+            val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            <style>html,body,#map{height:100%;width:100%;margin:0;background:#dce8ef}#timebar{position:absolute;z-index:999;bottom:18px;left:12px;right:12px;background:#17283ddd;color:white;border-radius:12px;padding:10px;font:13px sans-serif;text-align:center}</style></head>
+            <body><div id="map"></div><div id="timebar">Loading live weather layers…</div><script>
+            const map=L.map('map').setView([$lat,$lon],6);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+            L.marker([$lat,$lon]).addTo(map).bindPopup('Your location');
+            window.activeMode='Rain';window.overlay=null;window.grid=L.layerGroup().addTo(map);window.frames=[];window.frameIndex=0;window.radarTimer=null;
+            window.setWeatherLayer=function(mode){
+              window.activeMode=mode;
+              if(window.radarTimer){clearInterval(window.radarTimer);window.radarTimer=null;}
+              if(window.overlay){map.removeLayer(window.overlay);window.overlay=null;}
+              window.grid.clearLayers();
+              if(mode==='Rain'){
+                document.getElementById('timebar').innerText='Live precipitation radar · animating forecast frames';
+                fetch('https://api.rainviewer.com/public/weather-maps.json').then(r=>r.json()).then(j=>{
+                  window.frames=[...(j.radar.past||[]),...(j.radar.nowcast||[])];
+                  if(!window.frames.length){document.getElementById('timebar').innerText='Radar frames are temporarily unavailable';return;}
+                  window.frameIndex=0;
+                  function drawFrame(){
+                    if(window.overlay)map.removeLayer(window.overlay);
+                    const f=window.frames[window.frameIndex%window.frames.length];
+                    window.overlay=L.tileLayer(j.host+'/v2/radar/'+f.time+'/256/{z}/{x}/{y}/2/1_1.png',{opacity:.68}).addTo(map);
+                    const date=new Date(f.time*1000);
+                    document.getElementById('timebar').innerText='Precipitation radar · '+date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' · Auto animation';
+                    window.frameIndex++;
+                  }
+                  drawFrame();window.radarTimer=setInterval(drawFrame,850);
+                }).catch(()=>document.getElementById('timebar').innerText='Radar service unavailable · check connection');
+              }else{window.loadWeatherGrid(mode);}
+            };
+            window.loadWeatherGrid=function(mode){
+              window.grid.clearLayers();
+              const b=map.getBounds(),south=b.getSouth(),north=b.getNorth(),west=b.getWest(),east=b.getEast();
+              const step=Math.max((north-south)/5,(east-west)/5,0.35);
+              const lats=[],lons=[];
+              for(let y=south;y<=north;y+=step){for(let x=west;x<=east;x+=step){lats.push(Math.max(-85,Math.min(85,y)));lons.push(((x+540)%360)-180);if(lats.length>=36)break;}if(lats.length>=36)break;}
+              if(!lats.length)return;
+              document.getElementById('timebar').innerText='Loading '+mode.toLowerCase()+' data for this map area…';
+              const url='https://api.open-meteo.com/v1/forecast?latitude='+lats.join(',')+'&longitude='+lons.join(',')+'&current=temperature_2m,wind_speed_10m,wind_direction_10m&timezone=auto';
+              fetch(url).then(r=>r.json()).then(data=>{
+                const rows=Array.isArray(data)?data:[data];let shown=0;
+                rows.forEach((v,i)=>{
+                  if(!v.current)return;
+                  const t=v.current.temperature_2m,s=v.current.wind_speed_10m,d=v.current.wind_direction_10m;
+                  const color=mode==='Temperature'?(t<0?'#7664df':t<10?'#399bd9':t<20?'#42b66c':t<30?'#e4bd42':'#e45a45'):(s<10?'#45b76b':s<25?'#e3bd3c':'#df574b');
+                  const label=mode==='Temperature'?t+' °C':'Wind '+s+' km/h · '+d+'°';
+                  const point=L.circleMarker([lats[i],lons[i]],{radius:13,color:color,fillColor:color,fillOpacity:.62,weight:1}).bindTooltip(label);
+                  window.grid.addLayer(point);shown++;
+                });
+                document.getElementById('timebar').innerText=mode+' · live model values · '+shown+' grid points · updates while panning';
+              }).catch(()=>document.getElementById('timebar').innerText='Weather layer temporarily unavailable');
+            };
+            let moveTimer=null;map.on('moveend',()=>{if(window.activeMode!=='Rain'){clearTimeout(moveTimer);moveTimer=setTimeout(()=>window.loadWeatherGrid(window.activeMode),500);}});
+            window.setWeatherLayer('Rain');
             </script></body></html>"""
             loadDataWithBaseURL("https://local.weather/",html,"text/html","UTF-8",null)
-        }})
-        Text(if(layer=="Rain")"Live precipitation radar · RainViewer" else "Local reading at your location · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
+        },update={view->view.evaluateJavascript("if(window.setWeatherLayer){window.setWeatherLayer('$layer')}",null)})
+        Text(if(layer=="Rain")"Live global precipitation radar · RainViewer" else "Live gridded "+layer.lowercase(Locale.US)+" layer · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
     }
 }
