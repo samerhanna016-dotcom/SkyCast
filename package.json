@@ -24,7 +24,8 @@
     "react-dom": "^18.3.1",
     "react-leaflet": "^4.2.1",
     "vite": "^6.0.7",
-    "@capacitor/local-notifications": "^7.0.3"
+    "@capacitor/local-notifications": "^7.0.3",
+    "@capacitor/push-notifications": "^7.0.3"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.4.3",

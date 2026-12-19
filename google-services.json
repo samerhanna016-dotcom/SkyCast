@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "164133570992",
+    "project_id": "skycast-fbc1b",
+    "storage_bucket": "skycast-fbc1b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:164133570992:android:9514cc990a0a7cdf08ae75",
+        "android_client_info": {
+          "package_name": "com.skycast.weather"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCOtrTIKmqHob_FVJ6tG_NHBs_9wLLfzV0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
