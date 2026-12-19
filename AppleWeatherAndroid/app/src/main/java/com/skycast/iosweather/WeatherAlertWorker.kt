@@ -64,20 +64,25 @@ object WeatherHazardSource {
         val prefs=context.getSharedPreferences("weather_location",Context.MODE_PRIVATE)
         val lat=prefs.getString("lat","34.73") ?: "34.73"
         val lon=prefs.getString("lon","36.71") ?: "36.71"
-        val endpoint="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=weather_code,wind_speed_10m,wind_gusts_10m&hourly=precipitation_probability&forecast_days=1&timezone=auto"
+        val endpoint="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=weather_code,wind_speed_10m,wind_gusts_10m&hourly=precipitation_probability,weather_code,wind_gusts_10m&forecast_days=1&timezone=auto"
         val connection=URL(endpoint).openConnection() as HttpURLConnection
         connection.connectTimeout=15000;connection.readTimeout=15000
         val root=try{JSONObject(connection.inputStream.bufferedReader().use{it.readText()})}finally{connection.disconnect()}
         val current=root.getJSONObject("current")
-        val hourly=root.getJSONObject("hourly").getJSONArray("precipitation_probability")
-        val maxRain=(0 until minOf(6,hourly.length())).maxOfOrNull{hourly.getInt(it)} ?: 0
-        val code=current.optInt("weather_code",0)
-        val gust=current.optDouble("wind_gusts_10m",0.0)
+        val hourly=root.getJSONObject("hourly")
+        val times=hourly.getJSONArray("time")
+        val start=(0 until times.length()).firstOrNull{times.getString(it)>=current.optString("time")} ?: 0
+        val end=minOf(start+6,times.length())
+        val maxRain=(start until end).maxOfOrNull{hourly.getJSONArray("precipitation_probability").getInt(it)} ?: 0
+        val maxCode=(start until end).maxOfOrNull{hourly.getJSONArray("weather_code").getInt(it)} ?: current.optInt("weather_code",0)
+        val maxGust=(start until end).maxOfOrNull{hourly.getJSONArray("wind_gusts_10m").getDouble(it)} ?: current.optDouble("wind_gusts_10m",0.0)
+        val code=maxOf(current.optInt("weather_code",0),maxCode)
+        val gust=maxOf(current.optDouble("wind_gusts_10m",0.0),maxGust)
         val wind=current.optDouble("wind_speed_10m",0.0)
         val date=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
         val out=mutableListOf<WeatherAlert>()
-        if(code in 95..99) out.add(WeatherAlert("model-thunder-"+date,"عاصفة رعدية متوقعة","تشير بيانات الطقس إلى احتمال عاصفة رعدية في موقعك. تابع التحديثات الرسمية واتخذ الاحتياطات اللازمة.","https://open-meteo.com/","شديد"))
-        if(gust>=60.0) out.add(WeatherAlert("model-wind-"+date,"تحذير رياح قوية","سرعة هبات الرياح المتوقعة تصل إلى "+gust.toInt()+" كم/ساعة، والرياح الحالية "+wind.toInt()+" كم/ساعة. تجنب الأماكن المكشوفة وثبّت الأشياء القابلة للتطاير.","https://open-meteo.com/",if(gust>=75.0)"شديد" else "معتدل"))
+        if(code in 95..99) out.add(WeatherAlert("model-thunder-"+date,"عاصفة رعدية متوقعة","تشير بيانات الساعات الست القادمة إلى احتمال عاصفة رعدية في موقعك. تابع التحديثات الرسمية واتخذ الاحتياطات اللازمة.","https://open-meteo.com/","شديد"))
+        if(gust>=60.0) out.add(WeatherAlert("model-wind-"+date,"تحذير رياح قوية","سرعة هبات الرياح المتوقعة خلال الساعات القادمة تصل إلى "+gust.toInt()+" كم/ساعة، والرياح الحالية "+wind.toInt()+" كم/ساعة. تجنب الأماكن المكشوفة وثبّت الأشياء القابلة للتطاير.","https://open-meteo.com/",if(gust>=75.0)"شديد" else "معتدل"))
         if(maxRain>=80) out.add(WeatherAlert("model-rain-"+date,"احتمال أمطار غزيرة","احتمال الهطول خلال الساعات القادمة يصل إلى "+maxRain+"%. تابع النشرات المحلية.","https://open-meteo.com/","معتدل"))
         out
     }
