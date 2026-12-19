@@ -397,7 +397,7 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
                 val corners=listOf(points[i],points[i+1],points[i+cols+2],points[i+cols+1])
                 val value=(values[i]+values[i+1]+values[i+cols+1]+values[i+cols+2])/4.0
                 val polygon=org.osmdroid.views.overlay.Polygon().apply{
-                    points=corners;fillColor=layerColor(value,mode)
+                    setPoints(corners);fillColor=layerColor(value,mode)
                     strokeColor=android.graphics.Color.TRANSPARENT;strokeWidth=0f
                 }
                 weatherOverlays.add(polygon);target.overlays.add(polygon)
