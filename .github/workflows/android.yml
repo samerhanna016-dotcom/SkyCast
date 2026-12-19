@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - main
+      - feature/skycast-wind-gps-animations
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -39,6 +43,27 @@ jobs:
 
       - name: Sync Android
         run: npx cap sync android
+
+      - name: Configure Google Services Gradle plugin
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("android/build.gradle")
+          app = Path("android/app/build.gradle")
+          root_text = root.read_text()
+          if "com.google.gms:google-services" not in root_text:
+              pattern = r"(dependencies\\s*\\{)"
+              if not re.search(pattern, root_text):
+                  raise SystemExit("Could not find root Gradle dependencies block")
+              root_text = re.sub(pattern, r"\\1\\n        classpath 'com.google.gms:google-services:4.4.2'", root_text, count=1)
+              root.write_text(root_text)
+
+          app_text = app.read_text()
+          if "com.google.gms.google-services" not in app_text:
+              app.write_text(app_text.rstrip() + "\\n\\napply plugin: 'com.google.gms.google-services'\\n")
+          PY
 
       - name: Build APK
         run: |
