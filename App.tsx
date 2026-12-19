@@ -81,7 +81,7 @@ function ECMWFWeatherLayer({layer,time,refresh,onError}:{layer:MapLayer;time:str
    version:'1.3.0',
    layers:ECMWF_MAP_LAYERS[layer].name,styles:'',format:'image/png',
    transparent:true,crs:L.CRS.EPSG3857,time
-  })
+  } as L.WMSOptions)
   overlay.on('tileerror',()=>onError('تعذّر تحميل طبقة ECMWF لهذا التوقيت؛ جرّب توقيتاً آخر أو حدّث الخريطة.'))
   overlay.addTo(map)
   onError('')
