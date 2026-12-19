@@ -1,4 +1,4 @@
-name: Weather Android APK
+name: Samer Weather Android APK
 on:
   push:
     branches: [feature/apple-weather-native-android]
