@@ -19,6 +19,12 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class WeatherAlert(val id:String,val title:String,val detail:String,val url:String,val severity:String)
@@ -52,6 +58,31 @@ object WeatherAlertSource {
     }
 }
 
+
+object WeatherHazardSource {
+    suspend fun fetch(context:Context):List<WeatherAlert> = withContext(Dispatchers.IO) {
+        val prefs=context.getSharedPreferences("weather_location",Context.MODE_PRIVATE)
+        val lat=prefs.getString("lat","34.73") ?: "34.73"
+        val lon=prefs.getString("lon","36.71") ?: "36.71"
+        val endpoint="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=weather_code,wind_speed_10m,wind_gusts_10m&hourly=precipitation_probability&forecast_days=1&timezone=auto"
+        val connection=URL(endpoint).openConnection() as HttpURLConnection
+        connection.connectTimeout=15000;connection.readTimeout=15000
+        val root=try{JSONObject(connection.inputStream.bufferedReader().use{it.readText()})}finally{connection.disconnect()}
+        val current=root.getJSONObject("current")
+        val hourly=root.getJSONObject("hourly").getJSONArray("precipitation_probability")
+        val maxRain=(0 until minOf(6,hourly.length())).maxOfOrNull{hourly.getInt(it)} ?: 0
+        val code=current.optInt("weather_code",0)
+        val gust=current.optDouble("wind_gusts_10m",0.0)
+        val wind=current.optDouble("wind_speed_10m",0.0)
+        val date=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
+        val out=mutableListOf<WeatherAlert>()
+        if(code in 95..99) out.add(WeatherAlert("model-thunder-"+date,"عاصفة رعدية متوقعة","تشير بيانات الطقس إلى احتمال عاصفة رعدية في موقعك. تابع التحديثات الرسمية واتخذ الاحتياطات اللازمة.","https://open-meteo.com/","شديد"))
+        if(gust>=60.0) out.add(WeatherAlert("model-wind-"+date,"تحذير رياح قوية","سرعة هبات الرياح المتوقعة تصل إلى "+gust.toInt()+" كم/ساعة، والرياح الحالية "+wind.toInt()+" كم/ساعة. تجنب الأماكن المكشوفة وثبّت الأشياء القابلة للتطاير.","https://open-meteo.com/",if(gust>=75.0)"شديد" else "معتدل"))
+        if(maxRain>=80) out.add(WeatherAlert("model-rain-"+date,"احتمال أمطار غزيرة","احتمال الهطول خلال الساعات القادمة يصل إلى "+maxRain+"%. تابع النشرات المحلية.","https://open-meteo.com/","معتدل"))
+        out
+    }
+}
+
 object WeatherAlertScheduler {
     fun schedule(context:Context) {
         val request=PeriodicWorkRequestBuilder<WeatherAlertWorker>(15,TimeUnit.MINUTES).build()
@@ -61,14 +92,11 @@ object WeatherAlertScheduler {
 
 class WeatherAlertWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     override suspend fun doWork():Result=try {
-        val alerts=WeatherAlertSource.fetch()
-        if(alerts.isNotEmpty()) {
-            val newest=alerts.first()
-            val prefs=applicationContext.getSharedPreferences("weather_alerts",Context.MODE_PRIVATE)
-            if(prefs.getString("last_notified_alert",null)!=newest.id) {
-                if(notifyWeatherAlert(newest)) prefs.edit().putString("last_notified_alert",newest.id).apply()
-            }
-        }
+        val alerts=WeatherAlertSource.fetch()+WeatherHazardSource.fetch(applicationContext)
+        val prefs=applicationContext.getSharedPreferences("weather_alerts",Context.MODE_PRIVATE)
+        val notified=(prefs.getStringSet("notified_alert_ids",emptySet()) ?: emptySet()).toMutableSet()
+        alerts.filter{it.id !in notified}.forEach{alert->if(notifyWeatherAlert(alert))notified.add(alert.id)}
+        prefs.edit().putStringSet("notified_alert_ids",notified).apply()
         Result.success()
     } catch(_:Exception) { Result.retry() }
 
