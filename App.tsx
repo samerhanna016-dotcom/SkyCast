@@ -12,8 +12,8 @@ type Weather = {
   daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
-type MapWeatherPoint = {lat:number;lon:number;temperature:number;rain:number;wind:number;direction:number}
-type MapLayer = 'rain'|'temperature'|'wind'|'radar'|'both'
+type MapWeatherPoint = {lat:number;lon:number;temperature:number;rain:number;wind:number;direction:number;precipitation:number;lightning:number;weatherCode:number}
+type MapLayer = 'temperature'|'precipitation'|'significant'|'lightning'
 type RadarFrame = {time:number;path:string}
 
 type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];polygons:number[][][];circles:{lat:number;lon:number;radiusKm:number}[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
@@ -199,11 +199,11 @@ export default function App(){
     return()=>window.clearInterval(timer)
   },[radarPlaying,radarFrames.length])
   useEffect(()=>{
-    const offsets:[number,number][]=[[-0.35,-0.35],[-0.35,0],[-0.35,0.35],[0,-0.35],[0,0],[0,0.35],[0.35,-0.35],[0.35,0],[0.35,0.35]]
-    const locations=offsets.map(([lat,lon])=>[coords[0]+lat,coords[1]+lon] as [number,number])
+    const offsets:number[]=[-1.5,-0.75,0,0.75,1.5]
+    const locations=offsets.flatMap(lat=>offsets.map(lon=>[coords[0]+lat,coords[1]+lon] as [number,number]))
     const controller=new AbortController()
     setMapLoading(true)
-    const url='https://api.open-meteo.com/v1/forecast?latitude='+locations.map(p=>p[0]).join(',')+'&longitude='+locations.map(p=>p[1]).join(',')+'&hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m&forecast_days=1&timezone=UTC'
+    const url='https://api.open-meteo.com/v1/ecmwf?latitude='+locations.map(p=>p[0]).join(',')+'&longitude='+locations.map(p=>p[1]).join(',')+'&hourly=temperature_2m,precipitation,weather_code,lightning_density,wind_speed_10m,wind_direction_10m&forecast_hours=48&timezone=UTC'
     fetch(url,{signal:controller.signal}).then(response=>{if(!response.ok)throw new Error('Map weather unavailable');return response.json()}).then(payload=>{
       if(controller.signal.aborted)return
       const rows=Array.isArray(payload)?payload:[payload]
@@ -212,7 +212,7 @@ export default function App(){
         const times:string[]=row.hourly?.time??[]
         let nearest=0,best=Number.POSITIVE_INFINITY
         times.forEach((time:string,i:number)=>{const delta=Math.abs(Date.parse(time+'Z')-Date.now());if(delta<best){best=delta;nearest=i}})
-        return {lat:locations[index][0],lon:locations[index][1],temperature:Number(row.hourly?.temperature_2m?.[nearest]??0),rain:Number(row.hourly?.precipitation_probability?.[nearest]??0),wind:Number(row.hourly?.wind_speed_10m?.[nearest]??0),direction:Number(row.hourly?.wind_direction_10m?.[nearest]??0)}
+        return {lat:locations[index][0],lon:locations[index][1],temperature:Number(row.hourly?.temperature_2m?.[nearest]??0),rain:Number(row.hourly?.precipitation?.[nearest]??0),precipitation:Number(row.hourly?.precipitation?.[nearest]??0),lightning:Number(row.hourly?.lightning_density?.[nearest]??0),weatherCode:Number(row.hourly?.weather_code?.[nearest]??0),wind:Number(row.hourly?.wind_speed_10m?.[nearest]??0),direction:Number(row.hourly?.wind_direction_10m?.[nearest]??0)}
       }).filter((point:MapWeatherPoint)=>Number.isFinite(point.temperature)&&Number.isFinite(point.rain)&&Number.isFinite(point.wind))
       setMapPoints(points)
     }).catch(()=>{if(!controller.signal.aborted)setMapPoints([])}).finally(()=>{if(!controller.signal.aborted)setMapLoading(false)})
@@ -407,15 +407,14 @@ export default function App(){
       <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><span className="muted small">بيانات توقعات حقيقية</span></div>
       <div className={"map-shell glass "+(mapExpanded?'map-expanded':'')}>
         <div className="map-toolbar">
-          <div className="map-layer-switch" role="group" aria-label="طبقة الطقس">
-            <button className={mapLayer==='rain'?'active':''} onClick={()=>setMapLayer('rain')}><CloudRain size={14}/> المطر</button>
-            <button className={mapLayer==='temperature'?'active':''} onClick={()=>setMapLayer('temperature')}><Thermometer size={14}/> الحرارة</button>
-            <button className={mapLayer==='wind'?'active':''} onClick={()=>setMapLayer('wind')}><Wind size={14}/> الرياح</button>
-            <button className={mapLayer==='radar'?'active':''} onClick={()=>{setMapLayer('radar');setRadarPlaying(false)}}><CloudRain size={14}/> رادار مباشر</button>
-            <button className={mapLayer==='both'?'active':''} onClick={()=>{setMapLayer('both');setRadarPlaying(false)}}><Layers size={14}/> الاثنين معاً</button>
+          <div className="map-layer-switch" role="group" aria-label="ECMWF model charts">
+            <button className={mapLayer==='temperature'?'active':''} onClick={()=>setMapLayer('temperature')}><Thermometer size={14}/> Temperature</button>
+            <button className={mapLayer==='precipitation'?'active':''} onClick={()=>setMapLayer('precipitation')}><CloudRain size={14}/> Precipitation</button>
+            <button className={mapLayer==='significant'?'active':''} onClick={()=>setMapLayer('significant')}><Layers size={14}/> Significant weather</button>
+            <button className={mapLayer==='lightning'?'active':''} onClick={()=>setMapLayer('lightning')}><AlertTriangle size={14}/> Lightning analysis</button>
           </div>
           <div className="map-actions">
-            {(mapLayer==='radar'||mapLayer==='both')&&<button className={showRadarCoverage?'active':''} onClick={()=>setShowRadarCoverage(v=>!v)} aria-label="إظهار تغطية الرادار">تغطية</button>}
+            
             <button onClick={()=>setMapRefresh(v=>v+1)} aria-label="تحديث طبقة الطقس" disabled={mapLoading}><RefreshCw size={15} className={mapLoading?'spin':''}/></button>
             <button onClick={()=>setMapExpanded(v=>!v)} aria-label={mapExpanded?'تصغير الخريطة':'تكبير الخريطة'}>{mapExpanded?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
           </div>
@@ -423,23 +422,22 @@ export default function App(){
         <div className="map-wrap">
           <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'100dvh':'300px',width:'100%'}}>
             <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
-            {mapLayer!=='radar'&&mapPoints.map((point,index)=>{
-              const value=mapLayer==='rain'||mapLayer==='both'?point.rain:mapLayer==='temperature'?point.temperature:point.wind
-              const color=mapLayer==='rain'||mapLayer==='both'?(value>=70?'#278bff':value>=40?'#20c4d8':value>=15?'#8bd8a8':'#8294a8'):mapLayer==='temperature'?(value<=0?'#72d5ff':value<=10?'#5798ff':value<=20?'#62d79a':value<=30?'#ffd45f':'#ff7777'):(value>=50?'#ff7777':value>=30?'#ffad58':value>=15?'#ffd45f':'#7ed5a5')
-              return <CircleMarker key={index} center={[point.lat,point.lon]} radius={mapLayer==='rain'||mapLayer==='both'?Math.max(13,point.rain*.28):24} pathOptions={{color,fillColor:color,fillOpacity:mapLayer==='rain'?Math.max(.18,point.rain/100*.72):.48,weight:1,className:'skycast-weather-point'}}>
-                <Tooltip direction="top" opacity={.95}>{mapLayer==='rain'||mapLayer==='both'?'احتمال المطر المتوقع: '+Math.round(point.rain)+'%':mapLayer==='temperature'?'الحرارة: '+Math.round(point.temperature)+'°C':'سرعة الرياح: '+Math.round(point.wind)+' كم/س'}</Tooltip>
-              </CircleMarker>
+            {mapPoints.map((point,index)=>{
+              const value=mapLayer==='temperature'?point.temperature:mapLayer==='precipitation'?point.precipitation:mapLayer==='lightning'?point.lightning:point.weatherCode
+              const color=mapLayer==='temperature'?(value<=0?'#72d5ff':value<=10?'#5798ff':value<=20?'#62d79a':value<=30?'#ffd45f':'#ff7777'):mapLayer==='precipitation'?(value>=15?'#1746c8':value>=7?'#2689ed':value>=2?'#39c9d6':value>0?'#8bd8a8':'#8294a8'):mapLayer==='lightning'?(value>=5?'#a020f0':value>=1?'#e3b6ff':'#8294a8'):(value>=95?'#7b2cbf':value>=80?'#e63946':value>=60?'#f4a261':value>=50?'#457b9d':'#8294a8')
+              const label=mapLayer==='temperature'?'Temperature: '+value.toFixed(1)+' °C':mapLayer==='precipitation'?'Precipitation: '+value.toFixed(1)+' mm':mapLayer==='lightning'?'Forecast lightning density: '+value.toFixed(2):'Significant weather code: '+value
+              return <CircleMarker key={index} center={[point.lat,point.lon]} radius={mapLayer==='lightning'?Math.max(9,Math.min(26,value*3)):mapLayer==='precipitation'?Math.max(9,Math.min(26,value*1.4)):20} pathOptions={{color,fillColor:color,fillOpacity:value>0?.58:.12,weight:1,className:'skycast-weather-point'}}><Tooltip direction="top" opacity={.95}>{label}</Tooltip></CircleMarker>
             })}
             {mapLayer==='wind'&&mapPoints.map((point,index)=><Marker key={'wind-'+index} position={[point.lat,point.lon]} icon={L.divIcon({className:'skycast-wind-arrow',html:'<span style="transform:rotate('+point.direction+'deg)">↑</span>',iconSize:[28,28],iconAnchor:[14,14]})}><Tooltip>{Math.round(point.wind)} كم/س · {compass(point.direction)}</Tooltip></Marker>)}
-            {(mapLayer==='radar'||mapLayer==='both')&&radarFrames[radarIndex]&&<TileLayer key={radarFrames[radarIndex].path} url={radarHost+radarFrames[radarIndex].path+'/256/{z}/{x}/{y}/2/1_0.png'} opacity={.78} maxNativeZoom={7} maxZoom={19} zIndex={250}/>}
-            {(mapLayer==='radar'||mapLayer==='both')&&showRadarCoverage&&<TileLayer key="radar-coverage" url={radarHost+'/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png'} opacity={.55} maxNativeZoom={7} maxZoom={19} zIndex={260}/>}
+            
+            
             <Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker>
             <MapRecenter center={coords}/>
             <MapResize expanded={mapExpanded}/>
           </MapContainer>
         </div>
-        {(mapLayer==='radar'||mapLayer==='both')&&<div className="radar-timeline">
-          <div className="radar-timeline-head"><strong>حركة الهطول المرصود</strong><span>{radarFrames[radarIndex]?new Date(radarFrames[radarIndex].time*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'لا توجد صورة متاحة'}</span></div>
+        {<div className="radar-timeline">
+          <div className="radar-timeline-head"><strong>ECMWF · Forecast timeline</strong><span>{radarFrames[radarIndex]?new Date(radarFrames[radarIndex].time*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'لا توجد صورة متاحة'}</span></div>
           <input aria-label="الوقت التاريخي للرادار" type="range" min="0" max={Math.max(0,radarFrames.length-1)} value={Math.max(0,radarIndex)} disabled={!radarFrames.length} onChange={event=>{setRadarPlaying(false);setRadarIndex(Number(event.target.value))}}/>
           <div className="radar-timeline-controls"><button onClick={()=>setRadarIndex(v=>Math.max(0,v-1))} disabled={!radarFrames.length||radarIndex<=0}>السابق</button><button onClick={()=>setRadarPlaying(v=>!v)} disabled={radarFrames.length<2}>{radarPlaying?'إيقاف الحركة':'تشغيل الحركة'}</button><button onClick={()=>{setRadarPlaying(false);setRadarIndex(Math.max(0,radarFrames.length-1))}} disabled={!radarFrames.length}>الأحدث</button><small>{radarFrames.length?radarFrames.length+' صورة · آخر ساعتين تقريباً':'بانتظار بيانات الرادار'}</small></div>
         </div>}
