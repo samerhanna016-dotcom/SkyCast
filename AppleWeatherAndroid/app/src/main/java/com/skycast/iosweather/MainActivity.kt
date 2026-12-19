@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         requestLocation()
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED) requestNotificationPermission()
     }
-    private fun loadAlerts() { lifecycleScope.launch { alerts = runCatching { WeatherAlertSource.fetch() + WeatherHazardSource.fetch(this@MainActivity) }.getOrDefault(emptyList()) } }
+    private fun loadAlerts() { lifecycleScope.launch { val official=runCatching{WeatherAlertSource.fetch()}.getOrDefault(emptyList());val model=runCatching{WeatherHazardSource.fetch(this@MainActivity)}.getOrDefault(emptyList());alerts=official+model } }
     private fun requestNotificationPermission() { if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     private fun requestLocation() {
         val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
