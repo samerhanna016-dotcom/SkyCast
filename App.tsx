@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Geolocation } from '@capacitor/geolocation'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { PushNotifications } from '@capacitor/push-notifications'
-import { MapContainer, TileLayer, Marker, Popup, CircleMarker, Tooltip, useMap } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { MapPin, LocateFixed, Wind, Droplets, Sun, Gauge, Leaf, Thermometer, Sunrise, Sunset, CloudRain, RefreshCw, Maximize2, Minimize2, Layers, Search, X, Bell, AlertTriangle } from 'lucide-react'
 
@@ -12,9 +12,7 @@ type Weather = {
   daily:{time:string[];weather_code:number[];temperature_2m_max:number[];temperature_2m_min:number[];sunrise:string[];sunset:string[];uv_index_max:number[]}
 }
 type Air = {current?:{european_aqi:number;pm2_5:number;pm10:number;nitrogen_dioxide:number;ozone:number}}
-type MapWeatherPoint = {lat:number;lon:number;temperature:number;rain:number;wind:number;direction:number;precipitation:number;lightning:number;weatherCode:number}
 type MapLayer = 'temperature'|'precipitation'|'significant'|'lightning'
-type RadarFrame = {time:number;path:string}
 
 type CapAlert = {id:string;title:string;event:string;severity:string;severityLabel:string;areas:string[];polygons:number[][][];circles:{lat:number;lon:number;radiusKm:number}[];sent:string;effective:string;expires:string;description:string;instruction:string;link:string}
 const CAP_FEED='https://climweb.med.gov.sy/api/cap/rss.xml'
@@ -69,6 +67,28 @@ const icon = new L.Icon({iconUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/ma
 
 function MapRecenter({center}:{center:[number,number]}) { const map=useMap(); useEffect(()=>{map.setView(center,map.getZoom())},[center,map]); return null }
 function MapResize({expanded}:{expanded:boolean}) { const map=useMap(); useEffect(()=>{const frame=requestAnimationFrame(()=>map.invalidateSize());return()=>cancelAnimationFrame(frame)},[expanded,map]); return null }
+
+const ECMWF_MAP_LAYERS:Record<MapLayer,{name:string;description:string}>={
+ temperature:{name:'2t',description:'ECMWF HRES · 2 m temperature'},
+ precipitation:{name:'tp_interval',description:'ECMWF HRES · total precipitation'},
+ significant:{name:'mucape',description:'ECMWF HRES · convective storm potential (MUCAPE)'},
+ lightning:{name:'lightning_density',description:'ECMWF HRES · forecast lightning flash density'}
+}
+function ECMWFWeatherLayer({layer,time,refresh,onError}:{layer:MapLayer;time:string;refresh:number;onError:(message:string)=>void}){
+ const map=useMap()
+ useEffect(()=>{
+  const overlay=L.tileLayer.wms('https://eccharts.ecmwf.int/wms/',{
+   token:'public',service:'WMS',request:'GetMap',version:'1.3.0',
+   layers:ECMWF_MAP_LAYERS[layer].name,styles:'',format:'image/png',
+   transparent:true,crs:L.CRS.EPSG3857,time
+  })
+  overlay.on('tileerror',()=>onError('تعذّر تحميل طبقة ECMWF لهذا التوقيت؛ جرّب توقيتاً آخر أو حدّث الخريطة.'))
+  overlay.addTo(map)
+  onError('')
+  return()=>{map.removeLayer(overlay)}
+ },[map,layer,time,refresh,onError])
+ return null
+}
 
 
 async function scheduleWeatherAlerts(weather: Weather, placeName: string) {
@@ -147,17 +167,10 @@ export default function App(){
   const [capUpdated,setCapUpdated]=useState('')
   const [showAlertHistory,setShowAlertHistory]=useState(false)
   const [mapLayer,setMapLayer]=useState<MapLayer>('temperature')
-  const [mapPoints,setMapPoints]=useState<MapWeatherPoint[]>([])
-  const [mapLoading,setMapLoading]=useState(false)
+  const [mapError,setMapError]=useState('')
+  const [mapForecastHour,setMapForecastHour]=useState(0)
   const [mapExpanded,setMapExpanded]=useState(false)
   const [mapRefresh,setMapRefresh]=useState(0)
-  const [radarFrames,setRadarFrames]=useState<RadarFrame[]>([])
-  const [radarHost,setRadarHost]=useState('https://tilecache.rainviewer.com')
-  const [radarIndex,setRadarIndex]=useState(-1)
-  const [radarPlaying,setRadarPlaying]=useState(false)
-  const [radarGenerated,setRadarGenerated]=useState(0)
-  const [radarError,setRadarError]=useState('')
-  const [showRadarCoverage,setShowRadarCoverage]=useState(false)
   const [alertHistory,setAlertHistory]=useState<CapAlert[]>(()=>{
     try{return JSON.parse(localStorage.getItem('skycast-cap-history')||'[]') as CapAlert[]}catch{return []}
   })
@@ -174,50 +187,6 @@ export default function App(){
     finally{setLoading(false)}
   }
   useEffect(()=>{locate();loadOfficialAlerts()},[])
-  useEffect(()=>{
-    let active=true
-    const controller=new AbortController()
-    const loadRadar=async()=>{
-      try{
-        const response=await fetch('https://api.rainviewer.com/public/weather-maps.json',{signal:controller.signal,cache:'no-store'})
-        if(!response.ok)throw new Error('Radar feed unavailable')
-        const payload=await response.json()
-        const frames=(payload.radar?.past??[]).filter((frame:RadarFrame)=>Number.isFinite(frame.time)&&typeof frame.path==='string').sort((a:RadarFrame,b:RadarFrame)=>a.time-b.time)
-        if(!frames.length||!payload.host)throw new Error('No radar frames available')
-        if(active){setRadarHost(payload.host);setRadarFrames(frames);setRadarIndex(frames.length-1);setRadarGenerated(Number(payload.generated)||0);setRadarError('')}
-      }catch(error){
-        if(active&&!controller.signal.aborted)setRadarError('تعذّر جلب صور الرادار حالياً. تحقق من الاتصال وحاول التحديث.')
-      }
-    }
-    loadRadar()
-    const refresh=window.setInterval(loadRadar,5*60*1000)
-    return()=>{active=false;controller.abort();window.clearInterval(refresh)}
-  },[mapRefresh])
-  useEffect(()=>{
-    if(!radarPlaying||radarFrames.length<2)return
-    const timer=window.setInterval(()=>setRadarIndex(index=>index>=radarFrames.length-1?0:index+1),750)
-    return()=>window.clearInterval(timer)
-  },[radarPlaying,radarFrames.length])
-  useEffect(()=>{
-    const offsets:number[]=[-1.5,-0.75,0,0.75,1.5]
-    const locations=offsets.flatMap(lat=>offsets.map(lon=>[coords[0]+lat,coords[1]+lon] as [number,number]))
-    const controller=new AbortController()
-    setMapLoading(true)
-    const url='https://api.open-meteo.com/v1/ecmwf?latitude='+locations.map(p=>p[0]).join(',')+'&longitude='+locations.map(p=>p[1]).join(',')+'&hourly=temperature_2m,precipitation,weather_code,lightning_density,wind_speed_10m,wind_direction_10m&forecast_hours=48&timezone=UTC'
-    fetch(url,{signal:controller.signal}).then(response=>{if(!response.ok)throw new Error('Map weather unavailable');return response.json()}).then(payload=>{
-      if(controller.signal.aborted)return
-      const rows=Array.isArray(payload)?payload:[payload]
-      if(rows.length!==locations.length||rows.some((row:any)=>!row.hourly?.time?.length))throw new Error('Incomplete map forecast')
-      const points=rows.map((row:any,index:number)=>{
-        const times:string[]=row.hourly?.time??[]
-        let nearest=0,best=Number.POSITIVE_INFINITY
-        times.forEach((time:string,i:number)=>{const delta=Math.abs(Date.parse(time+'Z')-Date.now());if(delta<best){best=delta;nearest=i}})
-        return {lat:locations[index][0],lon:locations[index][1],temperature:Number(row.hourly?.temperature_2m?.[nearest]??0),rain:Number(row.hourly?.precipitation?.[nearest]??0),precipitation:Number(row.hourly?.precipitation?.[nearest]??0),lightning:Number(row.hourly?.lightning_density?.[nearest]??0),weatherCode:Number(row.hourly?.weather_code?.[nearest]??0),wind:Number(row.hourly?.wind_speed_10m?.[nearest]??0),direction:Number(row.hourly?.wind_direction_10m?.[nearest]??0)}
-      }).filter((point:MapWeatherPoint)=>Number.isFinite(point.temperature)&&Number.isFinite(point.rain)&&Number.isFinite(point.wind))
-      setMapPoints(points)
-    }).catch(()=>{if(!controller.signal.aborted)setMapPoints([])}).finally(()=>{if(!controller.signal.aborted)setMapLoading(false)})
-    return()=>controller.abort()
-  },[coords[0],coords[1],mapRefresh])
   async function loadOfficialAlerts(){
     setCapLoading(true);setCapError('')
     try{
@@ -407,46 +376,37 @@ export default function App(){
       <div className="section-title"><div><span className="eyebrow">استكشف الأجواء</span><h2>خريطة الطقس</h2></div><span className="muted small">بيانات توقعات حقيقية</span></div>
       <div className={"map-shell glass "+(mapExpanded?'map-expanded':'')}>
         <div className="map-toolbar">
-          <div className="map-layer-switch" role="group" aria-label="ECMWF model charts">
+          <div className="map-layer-switch" role="group" aria-label="ECMWF forecast layers">
             <button className={mapLayer==='temperature'?'active':''} onClick={()=>setMapLayer('temperature')}><Thermometer size={14}/> Temperature</button>
             <button className={mapLayer==='precipitation'?'active':''} onClick={()=>setMapLayer('precipitation')}><CloudRain size={14}/> Precipitation</button>
-            <button className={mapLayer==='significant'?'active':''} onClick={()=>setMapLayer('significant')}><Layers size={14}/> Significant weather</button>
+            <button className={mapLayer==='significant'?'active':''} onClick={()=>setMapLayer('significant')}><Layers size={14}/> Storm potential</button>
             <button className={mapLayer==='lightning'?'active':''} onClick={()=>setMapLayer('lightning')}><AlertTriangle size={14}/> Lightning analysis</button>
           </div>
           <div className="map-actions">
-            
-            <button onClick={()=>setMapRefresh(v=>v+1)} aria-label="تحديث طبقة الطقس" disabled={mapLoading}><RefreshCw size={15} className={mapLoading?'spin':''}/></button>
+            <button onClick={()=>{setMapError('');setMapRefresh(v=>v+1)}} aria-label="تحديث طبقة ECMWF"><RefreshCw size={15}/></button>
             <button onClick={()=>setMapExpanded(v=>!v)} aria-label={mapExpanded?'تصغير الخريطة':'تكبير الخريطة'}>{mapExpanded?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
           </div>
         </div>
         <div className="map-wrap">
-          <MapContainer center={coords} zoom={6} scrollWheelZoom={true} style={{height:mapExpanded?'100dvh':'300px',width:'100%'}}>
+          <MapContainer center={coords} zoom={3} minZoom={2} maxZoom={9} scrollWheelZoom={true} style={{height:mapExpanded?'100dvh':'300px',width:'100%'}}>
             <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
-            {mapPoints.map((point,index)=>{
-              const value=mapLayer==='temperature'?point.temperature:mapLayer==='precipitation'?point.precipitation:mapLayer==='lightning'?point.lightning:point.weatherCode
-              const color=mapLayer==='temperature'?(value<=0?'#72d5ff':value<=10?'#5798ff':value<=20?'#62d79a':value<=30?'#ffd45f':'#ff7777'):mapLayer==='precipitation'?(value>=15?'#1746c8':value>=7?'#2689ed':value>=2?'#39c9d6':value>0?'#8bd8a8':'#8294a8'):mapLayer==='lightning'?(value>=5?'#a020f0':value>=1?'#e3b6ff':'#8294a8'):(value>=95?'#7b2cbf':value>=80?'#e63946':value>=60?'#f4a261':value>=50?'#457b9d':'#8294a8')
-              const label=mapLayer==='temperature'?'Temperature: '+value.toFixed(1)+' °C':mapLayer==='precipitation'?'Precipitation: '+value.toFixed(1)+' mm':mapLayer==='lightning'?'Forecast lightning density: '+value.toFixed(2):'Significant weather code: '+value
-              return <CircleMarker key={index} center={[point.lat,point.lon]} radius={mapLayer==='lightning'?Math.max(9,Math.min(26,value*3)):mapLayer==='precipitation'?Math.max(9,Math.min(26,value*1.4)):20} pathOptions={{color,fillColor:color,fillOpacity:value>0?.58:.12,weight:1,className:'skycast-weather-point'}}><Tooltip direction="top" opacity={.95}>{label}</Tooltip></CircleMarker>
-            })}
-            {mapLayer==='wind'&&mapPoints.map((point,index)=><Marker key={'wind-'+index} position={[point.lat,point.lon]} icon={L.divIcon({className:'skycast-wind-arrow',html:'<span style="transform:rotate('+point.direction+'deg)">↑</span>',iconSize:[28,28],iconAnchor:[14,14]})}><Tooltip>{Math.round(point.wind)} كم/س · {compass(point.direction)}</Tooltip></Marker>)}
-            
-            
+            <ECMWFWeatherLayer layer={mapLayer} time={new Date(Date.now()+mapForecastHour*3600000).toISOString()} refresh={mapRefresh} onError={setMapError}/>
             <Marker position={coords} icon={icon}><Popup>{place}</Popup></Marker>
             <MapRecenter center={coords}/>
             <MapResize expanded={mapExpanded}/>
           </MapContainer>
         </div>
-        {<div className="radar-timeline">
-          <div className="radar-timeline-head"><strong>ECMWF · Forecast timeline</strong><span>{radarFrames[radarIndex]?new Date(radarFrames[radarIndex].time*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'لا توجد صورة متاحة'}</span></div>
-          <input aria-label="الوقت التاريخي للرادار" type="range" min="0" max={Math.max(0,radarFrames.length-1)} value={Math.max(0,radarIndex)} disabled={!radarFrames.length} onChange={event=>{setRadarPlaying(false);setRadarIndex(Number(event.target.value))}}/>
-          <div className="radar-timeline-controls"><button onClick={()=>setRadarIndex(v=>Math.max(0,v-1))} disabled={!radarFrames.length||radarIndex<=0}>السابق</button><button onClick={()=>setRadarPlaying(v=>!v)} disabled={radarFrames.length<2}>{radarPlaying?'إيقاف الحركة':'تشغيل الحركة'}</button><button onClick={()=>{setRadarPlaying(false);setRadarIndex(Math.max(0,radarFrames.length-1))}} disabled={!radarFrames.length}>الأحدث</button><small>{radarFrames.length?radarFrames.length+' صورة · آخر ساعتين تقريباً':'بانتظار بيانات الرادار'}</small></div>
-        </div>}
-        <div className="map-legend"><span><i className={"legend-dot "+(mapLayer==='radar'||mapLayer==='both'?'rain':mapLayer)}/>{mapLayer==='both'?'الرادار المرصود + توقع المطر':mapLayer==='radar'?'رادار الهطول · RainViewer':mapLayer==='rain'?'احتمال المطر %':mapLayer==='temperature'?'درجة الحرارة °C':'سرعة الرياح كم/س'}</span><small>{(mapLayer==='radar'||mapLayer==='both')?(radarError|| (radarGenerated?'آخر تحديث للرادار: '+new Date(radarGenerated*1000).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}):'جارٍ جلب صور الرادار...')):mapLoading?'جارٍ تحميل بيانات المنطقة...':mapPoints.length?'توقعات Open-Meteo · شبكة 3×3 حول موقعك':'تعذّر تحميل طبقة الطقس؛ جرّب التحديث.'}</small></div>
+        <div className="radar-timeline">
+          <div className="radar-timeline-head"><strong>ECMWF · Forecast validity</strong><span>+{mapForecastHour}h · {new Date(Date.now()+mapForecastHour*3600000).toLocaleString('en-GB',{weekday:'short',hour:'2-digit',minute:'2-digit',day:'2-digit',month:'short'})}</span></div>
+          <input aria-label="ECMWF forecast hour" type="range" min="0" max="120" step="6" value={mapForecastHour} onChange={event=>{setMapForecastHour(Number(event.target.value));setMapError('')}}/>
+          <div className="radar-timeline-controls"><button onClick={()=>setMapForecastHour(v=>Math.max(0,v-6))} disabled={mapForecastHour===0}>السابق</button><button onClick={()=>setMapForecastHour(0)} disabled={mapForecastHour===0}>الآن</button><button onClick={()=>setMapForecastHour(v=>Math.min(120,v+6))} disabled={mapForecastHour===120}>التالي</button><small>توقعات ECMWF · حتى 120 ساعة</small></div>
+        </div>
+        <div className="map-legend"><span><i className={"legend-dot "+mapLayer}/>{ECMWF_MAP_LAYERS[mapLayer].description}</span><small>{mapError||'خرائط ECMWF WMS · بيانات النموذج الأصلية'}</small></div>
       </div>
-      <p className="map-note">{mapLayer==='both'?'تظهر صور الرادار المرصودة فوق خريطة التوقعات، وتظهر النقاط احتمال المطر المتوقع لكل نقطة. الرادار يعرض صوراً سابقة بفواصل تقارب 10 دقائق؛ تغطية سوريا غير مضمونة ويمكن فحصها بزر «تغطية».':mapLayer==='radar'?'رادار RainViewer يعرض صور الهطول السابقة فقط بفواصل تقارب 10 دقائق، مع شريط حركة. تغطية الرادار داخل سوريا غير مضمونة؛ فعّل «تغطية» للتحقق من المناطق التي تتوفر فيها بيانات.':'طبقات المطر والحرارة والرياح محسوبة من توقعات Open-Meteo لتسع نقاط حول موقعك، وليست راداراً. اضغط على النقاط لعرض القيمة.'} يمكنك تكبير الخريطة وتحريكها.</p>
+      <p className="map-note">الخريطة تعرض طبقات ECMWF WMS الفعلية كصور خرائط متصلة، وليست نقاطاً محسوبة داخل التطبيق. طبقة Storm potential تعرض MUCAPE كمؤشر على قابلية الحمل الحراري، وليست خريطة طقس مهمّة شاملة.</p>
       <p className="map-note">تنبيه: الإشعارات المجدولة مبنية على آخر توقع تم تحميله. التنبيه الموثوق عند إغلاق التطبيق يحتاج خادماً وإشعارات Push موصولة بمصدر إنذارات رسمي؛ هذه الميزة ما زالت غير مفعّلة.</p>
     </section>
-    <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · الخرائط: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
+    <footer><div className="footer-mark">☼ SKYCAST</div><p>البيانات الجوية: Open-Meteo · طبقات الخرائط: ECMWF WMS · الخرائط الأساسية: OpenStreetMap</p><p>قد تختلف دقة التوقعات حسب الموقع وتوفر البيانات.</p></footer>
     {selectedWeatherAlert&&<div className="modal-backdrop" onClick={()=>setSelectedWeatherAlert(null)}><div className="detail-modal glass weather-alert-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelectedWeatherAlert(null)}><X/></button><AlertTriangle size={30}/><h2>{selectedWeatherAlert.title}</h2><strong className="modal-value">{selectedWeatherAlert.severityLabel}</strong>{selectedWeatherAlert.areas.length>0&&<p><b>المناطق المشمولة:</b> {selectedWeatherAlert.areas.join('، ')}</p>}{selectedWeatherAlert.description&&<p>{selectedWeatherAlert.description}</p>}{selectedWeatherAlert.instruction&&<p><b>إرشادات السلامة:</b> {selectedWeatherAlert.instruction}</p>}<div className="cap-times">{selectedWeatherAlert.sent&&<span>الإصدار: {selectedWeatherAlert.sent}</span>}{selectedWeatherAlert.effective&&<span>البدء: {selectedWeatherAlert.effective}</span>}{selectedWeatherAlert.expires&&<span>الانتهاء: {selectedWeatherAlert.expires}</span>}</div>{selectedWeatherAlert.link&&<a href={selectedWeatherAlert.link} target="_blank" rel="noreferrer">المصدر الرسمي للتحذير</a>}</div></div>}
     {detail&&<div className="modal-backdrop" onClick={()=>setDetail(null)}><div className="detail-modal glass" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setDetail(null)}><X/></button>{tiles.filter(t=>t.key===detail).map(t=><div key={t.key}><t.icon size={30}/><h2>{t.title}</h2><strong className="modal-value">{t.value}</strong><p>{t.desc}</p>{detail==='air'&&<p>الملوثات المعروضة مأخوذة من واجهة جودة الهواء الحالية.</p>}</div>)}</div></div>}
     {loading&&<div className="loading"><RefreshCw className="spin"/> جارٍ تحديث بيانات الطقس...</div>}
