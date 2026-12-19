@@ -301,7 +301,9 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
                   const t=v.current.temperature_2m,s=v.current.wind_speed_10m,d=v.current.wind_direction_10m;
                   const color=mode==='Temperature'?(t<0?'#7664df':t<10?'#399bd9':t<20?'#42b66c':t<30?'#e4bd42':'#e45a45'):(s<10?'#45b76b':s<25?'#e3bd3c':'#df574b');
                   const label=mode==='Temperature'?t+' °C':'Wind '+s+' km/h · '+d+'°';
-                  const point=L.circleMarker([lats[i],lons[i]],{radius:13,color:color,fillColor:color,fillOpacity:.62,weight:1}).bindTooltip(label);
+                  const point=mode==='Wind'
+                    ? L.marker([lats[i],lons[i]],{icon:L.divIcon({className:'',html:'<div style="transform:rotate('+d+'deg);color:'+color+';font-size:23px;text-shadow:0 1px 2px #fff">➤</div>',iconSize:[24,24],iconAnchor:[12,12]})}).bindTooltip(label)
+                    : L.circleMarker([lats[i],lons[i]],{radius:13,color:color,fillColor:color,fillOpacity:.62,weight:1}).bindTooltip(label);
                   window.grid.addLayer(point);shown++;
                 });
                 document.getElementById('timebar').innerText=mode+' · live model values · '+shown+' grid points · updates while panning';
