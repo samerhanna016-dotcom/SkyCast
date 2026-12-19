@@ -61,17 +61,18 @@ class MainActivity : ComponentActivity() {
     private var alerts by mutableStateOf<List<WeatherAlert>>(emptyList())
     private var lat=34.73
     private var lon=36.71
-    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ loadWeather() }
+    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ loadWeather(); requestNotificationPermission() }
     private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,alerts,::loadWeather,::requestLocation,lat,lon) } }
         WeatherAlertScheduler.schedule(this)
         loadAlerts()
-        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         requestLocation()
+        if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED) requestNotificationPermission()
     }
     private fun loadAlerts() { lifecycleScope.launch { alerts = runCatching { WeatherAlertSource.fetch() }.getOrDefault(emptyList()) } }
+    private fun requestNotificationPermission() { if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     private fun requestLocation() {
         val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
         val coarse=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -191,6 +192,8 @@ private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).for
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("SUNSET",fmt(w.sunset),"Local time",Modifier.weight(1f));Metric("DAYLIGHT","☀","Sunrise to sunset",Modifier.weight(1f))}
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("AIR QUALITY",if(w.aqi>=0)w.aqi.toString()+" AQI" else "N/A",aqiLabel(w.aqi),Modifier.weight(1f));Metric("PM2.5",if(w.pm25>=0)String.format(Locale.US,"%.1f µg/m³",w.pm25)else"N/A","Fine particles",Modifier.weight(1f))}
         Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("PM10",if(w.pm10>=0)String.format(Locale.US,"%.1f µg/m³",w.pm10)else"N/A","Particles",Modifier.weight(1f));Metric("OZONE",if(w.ozone>=0)String.format(Locale.US,"%.1f µg/m³",w.ozone)else"N/A","O₃",Modifier.weight(1f))}
+        Spacer(Modifier.height(8.dp))
+        SunPath(w)
     }
 }
 private fun uvLabel(v:Double)=when{v<3->"Low";v<6->"Moderate";v<8->"High";v<11->"Very high";else->"Extreme"}
@@ -203,6 +206,29 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
     }
     selected?.let { a->AlertDialog(onDismissRequest={selected=null},title={Text(a.title)},text={Column{Text(a.severity,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text(a.detail.take(1200))}},confirmButton={TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(a.url)))}){Text("Open official alert")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }
+
+@Composable private fun SunPath(w:Weather){
+    val sunrise=runCatching{java.time.LocalTime.parse(w.sunrise).toSecondOfDay()}.getOrDefault(0)
+    val sunset=runCatching{java.time.LocalTime.parse(w.sunset).toSecondOfDay()}.getOrDefault(86400)
+    val now=java.time.LocalTime.now().toSecondOfDay()
+    val target=((now-sunrise).toFloat()/(sunset-sunrise).coerceAtLeast(1)).coerceIn(0f,1f)
+    val progress by animateFloatAsState(targetValue=target,label="sun-position")
+    Column(Modifier.fillMaxWidth().padding(top=8.dp)){
+        Text("SUNRISE & SUNSET",color=Color.White.copy(.72f),fontSize=11.sp,fontWeight=FontWeight.Bold)
+        Canvas(Modifier.fillMaxWidth().height(92.dp).padding(horizontal=8.dp, vertical=6.dp)){
+            val path=Path().apply{moveTo(8f,size.height*.86f);cubicTo(size.width*.28f,-size.height*.12f,size.width*.72f,-size.height*.12f,size.width-8f,size.height*.86f)}
+            drawPath(path,Color.White.copy(.58f),style=Stroke(width=2.dp.toPx()))
+            val x=8f+(size.width-16f)*progress
+            val y=size.height*.86f-(kotlin.math.sin(Math.PI*progress).toFloat()*size.height*.72f)
+            drawCircle(Color(0xFFFFD56A),11.dp.toPx(),androidx.compose.ui.geometry.Offset(x,y))
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Column{Text("Sunrise",color=Color.White.copy(.65f),fontSize=10.sp);Text(fmt(w.sunrise),color=Color.White,fontSize=14.sp)}
+            Column(horizontalAlignment=Alignment.End){Text("Sunset",color=Color.White.copy(.65f),fontSize=10.sp);Text(fmt(w.sunset),color=Color.White,fontSize=14.sp)}
+        }
+    }
+}
+
 @Composable private fun Metric(label:String,value:String,sub:String,modifier:Modifier){Column(modifier.background(Color.White.copy(.09f),RoundedCornerShape(16.dp)).padding(11.dp).heightIn(min=80.dp)){Text(label,color=Color.White.copy(.65f),fontSize=10.sp,fontWeight=FontWeight.Bold);Text(value,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=7.dp));Text(sub,color=Color.White.copy(.65f),fontSize=10.sp)}}
 @Composable private fun Graph(values:List<Float>,fixedMax:Float?){if(values.size<2)return;val min=if(fixedMax==null)(values.minOrNull()?:0f)-2 else 0f;val max=fixedMax ?: (values.maxOrNull()?:1f)+2;Canvas(Modifier.fillMaxWidth().height(75.dp).padding(top=10.dp)){val pts=values.mapIndexed{i,v->androidx.compose.ui.geometry.Offset(i*size.width/(values.size-1),size.height-((v-min)/(max-min).coerceAtLeast(1f)).coerceIn(0f,1f)*size.height)};val p=Path().apply{moveTo(pts.first().x,pts.first().y);pts.drop(1).forEach{lineTo(it.x,it.y)}};drawPath(p,Color(0xFFBCE9FF),style=Stroke(3.dp.toPx(),cap=StrokeCap.Round));pts.forEach{drawCircle(Color.White,3.dp.toPx(),it)}}}
 
