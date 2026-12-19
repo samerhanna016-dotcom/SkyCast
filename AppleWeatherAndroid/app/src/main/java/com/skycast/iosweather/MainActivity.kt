@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         requestLocation()
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED) requestNotificationPermission()
     }
-    private fun loadAlerts() { lifecycleScope.launch { alerts = runCatching { WeatherAlertSource.fetch() }.getOrDefault(emptyList()) } }
+    private fun loadAlerts() { lifecycleScope.launch { alerts = runCatching { WeatherAlertSource.fetch() + WeatherHazardSource.fetch(this@MainActivity) }.getOrDefault(emptyList()) } }
     private fun requestNotificationPermission() { if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     private fun requestLocation() {
         val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private fun loadWeather() {
         loading=true;error=null
         val a=lat;val b=lon
+        getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("lat",a.toString()).putString("lon",b.toString()).apply()
         lifecycleScope.launch {
             try { weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)} }
             catch(e:Exception){error=e.message ?: "Network error. Please try again."}
