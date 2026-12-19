@@ -51,7 +51,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private data class Hour(val time:String,val temp:Float,val rain:Int,val code:Int,val wind:Float)
-private data class Day(val date:String,val high:Int,val low:Int,val code:Int,val rain:Int,val sunrise:String,val sunset:String,val uv:Double)
+private data class Day(val date:String,val high:Int,val low:Int,val code:Int,val rain:Int,val sunrise:String,val sunset:String,val uv:Double,val hourlyTemps:List<Float>,val hourlyRain:List<Int>,val hourlyTimes:List<String>)
 private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val aqi:Int,val pm25:Double,val pm10:Double,val ozone:Double,val hours:List<Hour>,val days:List<Day>)
 
 class MainActivity : ComponentActivity() {
@@ -113,7 +113,11 @@ private object WeatherApi {
         val hourTimes=h.getJSONArray("time")
         val startHour=(0 until hourTimes.length()).firstOrNull { hourTimes.getString(it)>=now.optString("time") } ?: 0
         val hours=(startHour until minOf(startHour+24,hourTimes.length())).map{i->Hour(hourTimes.getString(i).substringAfter("T"),h.getJSONArray("temperature_2m").getDouble(i).toFloat(),h.getJSONArray("precipitation_probability").getInt(i),h.getJSONArray("weather_code").getInt(i),h.getJSONArray("wind_speed_10m").getDouble(i).toFloat())}
-        val days=(0 until d.getJSONArray("time").length()).map{i->Day(d.getJSONArray("time").getString(i),d.getJSONArray("temperature_2m_max").getDouble(i).toInt(),d.getJSONArray("temperature_2m_min").getDouble(i).toInt(),d.getJSONArray("weather_code").getInt(i),d.getJSONArray("precipitation_probability_max").getInt(i),d.getJSONArray("sunrise").getString(i).substringAfter("T"),d.getJSONArray("sunset").getString(i).substringAfter("T"),d.getJSONArray("uv_index_max").getDouble(i))}
+        val days=(0 until d.getJSONArray("time").length()).map{i->
+            val date=d.getJSONArray("time").getString(i)
+            val indices=(0 until h.getJSONArray("time").length()).filter{h.getJSONArray("time").getString(it).startsWith(date)}
+            Day(date,d.getJSONArray("temperature_2m_max").getDouble(i).toInt(),d.getJSONArray("temperature_2m_min").getDouble(i).toInt(),d.getJSONArray("weather_code").getInt(i),d.getJSONArray("precipitation_probability_max").getInt(i),d.getJSONArray("sunrise").getString(i).substringAfter("T"),d.getJSONArray("sunset").getString(i).substringAfter("T"),d.getJSONArray("uv_index_max").getDouble(i),indices.map{h.getJSONArray("temperature_2m").getDouble(it).toFloat()},indices.map{h.getJSONArray("precipitation_probability").getInt(it)},indices.map{h.getJSONArray("time").getString(it).substringAfter("T")})
+        }
         val city=try{@Suppress("DEPRECATION") android.location.Geocoder(ctx,Locale.getDefault()).getFromLocation(lat,lon,1)?.firstOrNull()?.locality ?: "Your location"}catch(_:Exception){"Your location"}
         val air=runCatching {
             val ac=URL("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=european_aqi,pm2_5,pm10,ozone&timezone=auto").openConnection() as HttpURLConnection
@@ -127,7 +131,7 @@ private object WeatherApi {
 private fun describe(c:Int)=when(c){0->"Clear sky";1->"Mainly clear";2->"Partly cloudy";3->"Overcast";45,48->"Fog";in 51..57->"Drizzle";in 61..67->"Rain";in 71..77->"Snow";in 80..82->"Rain showers";in 95..99->"Thunderstorm";else->"Cloudy"}
 private fun icon(c:Int)=when(c){0->"☀️";1->"🌤️";2->"⛅";3->"☁️";45,48->"🌫️";in 51..67->"🌧️";in 71..77->"❄️";in 80..82->"🌦️";in 95..99->"⛈️";else->"🌤️"}
 private fun direction(d:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((d+22)/45)%8]
-private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}
+private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}\nprivate fun dayLabel(t:String)=try{SimpleDateFormat("EEE",Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(t)!!)}catch(_:Exception){t}
 
 @Composable private fun WeatherApp(w:Weather?,loading:Boolean,error:String?,alerts:List<WeatherAlert>,refresh:()->Unit,locate:()->Unit,lat:Double,lon:Double) {
     var map by remember{mutableStateOf(false)}
@@ -170,14 +174,23 @@ private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).for
         Text("10-DAY FORECAST",color=Color.White.copy(.8f),fontSize=12.sp,fontWeight=FontWeight.Bold)
         days.forEachIndexed{i,d->
             Row(Modifier.fillMaxWidth().background(if(selected==i)Color.White.copy(.1f)else Color.Transparent,RoundedCornerShape(10.dp)).padding(vertical=8.dp,horizontal=5.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(if(i==0)"Today" else d.date.takeLast(5),color=Color.White,modifier=Modifier.weight(1f))
+                Text(if(i==0)"Today" else dayLabel(d.date),color=Color.White,modifier=Modifier.weight(1f))
                 Text(icon(d.code),modifier=Modifier.width(34.dp),fontSize=19.sp)
                 Text(d.low.toString()+"°",color=Color.White.copy(.7f),modifier=Modifier.width(34.dp))
                 Box(Modifier.weight(1f).height(5.dp).background(Color.White.copy(.2f),CircleShape)){Box(Modifier.fillMaxWidth(((d.high-d.low).coerceAtLeast(1)/40f).coerceIn(.12f,1f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0xFF75C9F5),Color(0xFFFFD36A))),CircleShape))}
                 Text(d.high.toString()+"°",color=Color.White,modifier=Modifier.width(36.dp))
                 TextButton(onClick={selected=i},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(22.dp)){Text("›",color=Color.White,fontSize=20.sp)}
             }
-            if(selected==i)Text("Rain "+d.rain+"%  ·  UV "+String.format(Locale.US,"%.1f",d.uv)+"  ·  Sunrise "+fmt(d.sunrise)+"  ·  Sunset "+fmt(d.sunset),color=Color.White.copy(.8f),fontSize=10.sp,modifier=Modifier.padding(start=4.dp,bottom=7.dp))
+            if(selected==i){
+                Column(Modifier.fillMaxWidth().padding(start=4.dp,bottom=10.dp)){
+                    Text("Rain "+d.rain+"%  ·  UV "+String.format(Locale.US,"%.1f",d.uv)+"  ·  Sunrise "+fmt(d.sunrise)+"  ·  Sunset "+fmt(d.sunset),color=Color.White.copy(.8f),fontSize=10.sp)
+                    Text("Hourly temperature",color=Color.White.copy(.8f),fontSize=11.sp,modifier=Modifier.padding(top=8.dp))
+                    Graph(d.hourlyTemps,null)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top=6.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                        d.hourlyTimes.forEachIndexed{index,time->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(time,color=Color.White.copy(.65f),fontSize=10.sp);Text(d.hourlyTemps.getOrElse(index){0f}.toInt().toString()+"°",color=Color.White,fontSize=12.sp);Text(d.hourlyRain.getOrElse(index){0}.toString()+"%",color=Color(0xFFBCE9FF),fontSize=11.sp)}}
+                    }
+                }
+            }
             if(i<days.lastIndex)HorizontalDivider(color=Color.White.copy(.12f))
         }
     }
