@@ -78,7 +78,7 @@ function ECMWFWeatherLayer({layer,time,refresh,onError}:{layer:MapLayer;time:str
  const map=useMap()
  useEffect(()=>{
   const overlay=L.tileLayer.wms('https://eccharts.ecmwf.int/wms/?token=public',{
-   service:'WMS',request:'GetMap',version:'1.3.0',
+   version:'1.3.0',
    layers:ECMWF_MAP_LAYERS[layer].name,styles:'',format:'image/png',
    transparent:true,crs:L.CRS.EPSG3857,time
   })
