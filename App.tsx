@@ -146,7 +146,7 @@ export default function App(){
   const [capError,setCapError]=useState('')
   const [capUpdated,setCapUpdated]=useState('')
   const [showAlertHistory,setShowAlertHistory]=useState(false)
-  const [mapLayer,setMapLayer]=useState<MapLayer>('rain')
+  const [mapLayer,setMapLayer]=useState<MapLayer>('temperature')
   const [mapPoints,setMapPoints]=useState<MapWeatherPoint[]>([])
   const [mapLoading,setMapLoading]=useState(false)
   const [mapExpanded,setMapExpanded]=useState(false)
