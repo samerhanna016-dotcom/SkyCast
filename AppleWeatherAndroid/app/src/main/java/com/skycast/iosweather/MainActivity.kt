@@ -343,7 +343,7 @@ private fun aqiLabel(v:Int)=when{v<0->"Not available";v<=20->"Good";v<=40->"Fair
             window.setWeatherLayer('Rain');
             </script></body></html>"""
             loadDataWithBaseURL("https://local.weather/",html,"text/html","UTF-8",null)
-        },update={view->view.evaluateJavascript("if(window.setWeatherLayer){window.setWeatherLayer('$layer')}",null)})
+        }},update={view->view.evaluateJavascript("if(window.setWeatherLayer){window.setWeatherLayer('$layer')}",null)})
         Text(if(layer=="Rain")"Live global precipitation radar · RainViewer" else "Live gridded "+layer.lowercase(Locale.US)+" layer · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
     }
 }
