@@ -4,203 +4,195 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Locale
 
-private data class Hour(val time:String,val temp:Int,val rain:Int,val code:Int)
-private data class Day(val date:String,val high:Int,val low:Int,val code:Int)
-private data class Weather(
-    val city:String,val temp:Int,val feels:Int,val description:String,val high:Int,val low:Int,
-    val humidity:Int,val wind:Int,val direction:Int,val uv:Double,val sunrise:String,val sunset:String,
-    val hours:List<Hour>,val days:List<Day>
-)
+private data class Hour(val time:String,val temp:Float,val rain:Int,val code:Int,val wind:Float)
+private data class Day(val date:String,val high:Int,val low:Int,val code:Int,val rain:Int,val sunrise:String,val sunset:String,val uv:Double)
+private data class Weather(val city:String,val lat:Double,val lon:Double,val temp:Int,val feels:Int,val code:Int,val desc:String,val high:Int,val low:Int,val humidity:Int,val wind:Int,val dir:Int,val gust:Int,val pressure:Int,val visibility:Float,val uv:Double,val sunrise:String,val sunset:String,val hours:List<Hour>,val days:List<Day>)
 
 class MainActivity : ComponentActivity() {
-    private val request = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { loadWeather() }
-    override fun onCreate(savedInstanceState: Bundle?) {
+    private var weather by mutableStateOf<Weather?>(null)
+    private var loading by mutableStateOf(true)
+    private var error by mutableStateOf<String?>(null)
+    private var lat=34.73
+    private var lon=36.71
+    private val permission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){ loadWeather() }
+    override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { WeatherScreen(null, { loadWeather() }, { requestLocation() }) }
+        setContent { MaterialTheme(colorScheme=darkColorScheme()) { WeatherApp(weather,loading,error,::loadWeather,::requestLocation,lat,lon) } }
         requestLocation()
     }
     private fun requestLocation() {
-        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) {
-            request.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-        } else loadWeather()
-    }
-    private fun loadWeather() {
-        val loc = lastLocation()
-        val lat = loc?.latitude ?: 34.73
-        val lon = loc?.longitude ?: 36.71
-        val city = if (loc == null) "Homs" else "Your location"
-        WeatherApi.load(lat, lon, city) { result ->
-            setContent { WeatherScreen(result, { loadWeather() }, { requestLocation() }) }
+        val fine=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+        val coarse=ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
+        if(!fine&&!coarse){permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
+        val manager=getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val last=runCatching { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
+        if(last!=null){lat=last.latitude;lon=last.longitude;loadWeather()}
+        else {
+            loadWeather()
+            try {
+                val provider=if(manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else LocationManager.GPS_PROVIDER
+                val listener=object:LocationListener { override fun onLocationChanged(location:Location){lat=location.latitude;lon=location.longitude;runCatching{manager.removeUpdates(this)};loadWeather()} }
+                manager.requestSingleUpdate(provider,listener,mainLooper)
+            } catch (_:Exception) {}
         }
     }
-    private fun lastLocation(): Location? {
-        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) return null
-        val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        return try {
-            manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time }
-        } catch (_: Exception) { null }
+    private fun loadWeather() {
+        loading=true;error=null
+        val a=lat;val b=lon
+        lifecycleScope.launch {
+            try { weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)} }
+            catch(e:Exception){error=e.message ?: "Network error. Please try again."}
+            finally {loading=false}
+        }
     }
 }
 
 private object WeatherApi {
-    suspend fun fetch(lat:Double, lon:Double, city:String):Weather = withContext(Dispatchers.IO) {
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m" +
-            "&hourly=temperature_2m,precipitation_probability,weather_code" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=10&timezone=auto"
-        val root = JSONObject(URL(url).readText())
-        val c = root.getJSONObject("current")
-        val h = root.getJSONObject("hourly")
-        val d = root.getJSONObject("daily")
-        val ht = h.getJSONArray("time"); val hp = h.getJSONArray("temperature_2m")
-        val hr = h.getJSONArray("precipitation_probability"); val hc = h.getJSONArray("weather_code")
-        val hours = (0 until minOf(24, ht.length())).map { i -> Hour(ht.getString(i).substringAfter("T"), hp.getDouble(i).toInt(), hr.getInt(i), hc.getInt(i)) }
-        val dt = d.getJSONArray("time"); val hi = d.getJSONArray("temperature_2m_max")
-        val lo = d.getJSONArray("temperature_2m_min"); val dc = d.getJSONArray("weather_code")
-        val days = (0 until dt.length()).map { i -> Day(dt.getString(i), hi.getDouble(i).toInt(), lo.getDouble(i).toInt(), dc.getInt(i)) }
-        Weather(city,c.getDouble("temperature_2m").toInt(),c.getDouble("apparent_temperature").toInt(),
-            describe(c.getInt("weather_code")),hi.getDouble(0).toInt(),lo.getDouble(0).toInt(),
-            c.getInt("relative_humidity_2m"),c.getDouble("wind_speed_10m").toInt(),c.getInt("wind_direction_10m"),
-            d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),
-            d.getJSONArray("sunset").getString(0).substringAfter("T"),hours,days)
-    }
-    fun load(lat:Double,lon:Double,city:String,done:(Weather?)->Unit) {
-        GlobalScope.launch(Dispatchers.Main) { done(runCatching { fetch(lat,lon,city) }.getOrNull()) }
+    fun fetch(ctx:Context,lat:Double,lon:Double):Weather {
+        val url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl"+
+            "&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,visibility"+
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&forecast_days=10&timezone=auto"
+        val c=URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout=15000;c.readTimeout=15000
+        val root=try{JSONObject(c.inputStream.bufferedReader().use{it.readText()})}finally{c.disconnect()}
+        val now=root.getJSONObject("current");val h=root.getJSONObject("hourly");val d=root.getJSONObject("daily")
+        val hours=(0 until minOf(24,h.getJSONArray("time").length())).map{i->Hour(h.getJSONArray("time").getString(i).substringAfter("T"),h.getJSONArray("temperature_2m").getDouble(i).toFloat(),h.getJSONArray("precipitation_probability").getInt(i),h.getJSONArray("weather_code").getInt(i),h.getJSONArray("wind_speed_10m").getDouble(i).toFloat())}
+        val days=(0 until d.getJSONArray("time").length()).map{i->Day(d.getJSONArray("time").getString(i),d.getJSONArray("temperature_2m_max").getDouble(i).toInt(),d.getJSONArray("temperature_2m_min").getDouble(i).toInt(),d.getJSONArray("weather_code").getInt(i),d.getJSONArray("precipitation_probability_max").getInt(i),d.getJSONArray("sunrise").getString(i).substringAfter("T"),d.getJSONArray("sunset").getString(i).substringAfter("T"),d.getJSONArray("uv_index_max").getDouble(i))}
+        val city=try{@Suppress("DEPRECATION") android.location.Geocoder(ctx,Locale.getDefault()).getFromLocation(lat,lon,1)?.firstOrNull()?.locality ?: "Your location"}catch(_:Exception){"Your location"}
+        val code=now.getInt("weather_code")
+        return Weather(city,lat,lon,now.getDouble("temperature_2m").toInt(),now.getDouble("apparent_temperature").toInt(),code,describe(code),d.getJSONArray("temperature_2m_max").getDouble(0).toInt(),d.getJSONArray("temperature_2m_min").getDouble(0).toInt(),now.getInt("relative_humidity_2m"),now.getDouble("wind_speed_10m").toInt(),now.getInt("wind_direction_10m"),now.optDouble("wind_gusts_10m",0.0).toInt(),now.optDouble("pressure_msl",0.0).toInt(),h.getJSONArray("visibility").optDouble(0,10000.0).toFloat()/1000f,d.getJSONArray("uv_index_max").getDouble(0),d.getJSONArray("sunrise").getString(0).substringAfter("T"),d.getJSONArray("sunset").getString(0).substringAfter("T"),hours,days)
     }
 }
-private fun describe(code:Int)=when(code) {
-    0->"Clear sky"; 1,2->"Mostly clear"; 3->"Cloudy"; 45,48->"Fog"; in 51..57->"Drizzle"
-    in 61..67->"Rain"; in 71..77->"Snow"; in 80..82->"Rain showers"; in 95..99->"Thunderstorm"; else->"Weather"
-}
-private fun emoji(code:Int)=when(code) {
-    0,1->"☀️"; 2->"🌤️"; 3->"☁️"; 45,48->"🌫️"; in 51..67->"🌧️"; in 71..77->"❄️"
-    in 80..82->"🌦️"; in 95..99->"⛈️"; else->"🌤️"
-}
-private fun windDirection(deg:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((deg+22)/45)%8]
+private fun describe(c:Int)=when(c){0->"Clear sky";1->"Mainly clear";2->"Partly cloudy";3->"Overcast";45,48->"Fog";in 51..57->"Drizzle";in 61..67->"Rain";in 71..77->"Snow";in 80..82->"Rain showers";in 95..99->"Thunderstorm";else->"Cloudy"}
+private fun icon(c:Int)=when(c){0->"☀️";1->"🌤️";2->"⛅";3->"☁️";45,48->"🌫️";in 51..67->"🌧️";in 71..77->"❄️";in 80..82->"🌦️";in 95..99->"⛈️";else->"🌤️"}
+private fun direction(d:Int)=listOf("N","NE","E","SE","S","SW","W","NW")[((d+22)/45)%8]
+private fun fmt(t:String)=try{SimpleDateFormat("h:mm a",Locale.getDefault()).format(SimpleDateFormat("HH:mm",Locale.US).parse(t)!!)}catch(_:Exception){t}
 
-@Composable
-private fun WeatherScreen(data:Weather?, refresh:()->Unit, location:()->Unit) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF174F86),Color(0xFF347FB0),Color(0xFF9ABBD0))))) {
-        if (data == null) {
-            Column(Modifier.align(Alignment.Center), horizontalAlignment=Alignment.CenterHorizontally) {
-                Text("🌤️",fontSize=64.sp); Text("Loading live weather…",color=Color.White)
-                TextButton(onClick=refresh) { Text("Try again",color=Color.White) }
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(17.dp)) {
-                item {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                        Column { Text(data.city,color=Color.White,fontSize=28.sp,fontWeight=FontWeight.Medium); Text("Live weather",color=Color.White.copy(.75f),fontSize=12.sp) }
-                        Row {
-                            IconButton(onClick=location) { Icon(Icons.Default.LocationOn,null,tint=Color.White) }
-                            IconButton(onClick=refresh) { Icon(Icons.Default.Refresh,null,tint=Color.White) }
-                        }
-                    }
-                }
-                item {
-                    Column(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Text(data.temp.toString()+"°",color=Color.White,fontSize=92.sp,fontWeight=FontWeight.Light)
-                        Text(data.description,color=Color.White,fontSize=23.sp)
-                        Text("H:"+data.high+"°   L:"+data.low+"°",color=Color.White.copy(.9f),fontSize=16.sp)
-                    }
-                }
-                item {
-                    Glass { 
-                        Text("HOURLY FORECAST",color=Color.White.copy(.85f),fontWeight=FontWeight.Bold,fontSize=12.sp)
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top=15.dp),horizontalArrangement=Arrangement.spacedBy(20.dp)) {
-                            data.hours.forEachIndexed { i,h ->
-                                Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                                    Text(if(i==0)"Now" else h.time,color=Color.White.copy(.8f),fontSize=12.sp)
-                                    Text(emoji(h.code),fontSize=23.sp,modifier=Modifier.padding(vertical=8.dp))
-                                    Text(h.temp.toString()+"°",color=Color.White,fontSize=17.sp)
-                                    Text(h.rain.toString()+"%",color=Color(0xFFB9E5FF),fontSize=11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                item {
-                    Glass {
-                        Text("10-DAY FORECAST",color=Color.White.copy(.85f),fontWeight=FontWeight.Bold,fontSize=12.sp)
-                        data.days.forEachIndexed { i,d ->
-                            Row(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Text(if(i==0)"Today" else d.date.takeLast(5),color=Color.White,modifier=Modifier.weight(1f))
-                                Text(emoji(d.code),fontSize=20.sp,modifier=Modifier.width(38.dp))
-                                Text(d.low.toString()+"°",color=Color.White.copy(.7f),modifier=Modifier.width(38.dp))
-                                Box(Modifier.weight(1f).height(5.dp).background(Color.White.copy(.2f),RoundedCornerShape(8.dp))) {
-                                    Box(Modifier.fillMaxWidth(((d.high-d.low).coerceAtLeast(1)/35f).coerceIn(.12f,1f)).fillMaxHeight().background(Color(0xFFFFD36A),RoundedCornerShape(8.dp)))
-                                }
-                                Text(d.high.toString()+"°",color=Color.White,modifier=Modifier.width(38.dp))
-                            }
-                            if(i<data.days.lastIndex) HorizontalDivider(color=Color.White.copy(.15f))
-                        }
-                    }
-                }
-                item {
-                    Glass {
-                        Text("WEATHER DETAILS",color=Color.White.copy(.85f),fontWeight=FontWeight.Bold,fontSize=12.sp)
-                        Row(Modifier.fillMaxWidth().padding(top=12.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                            Metric("FEELS LIKE",data.feels.toString()+"°","Temperature")
-                            Metric("HUMIDITY",data.humidity.toString()+"%","Relative humidity")
-                        }
-                        Row(Modifier.fillMaxWidth().padding(top=9.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                            Metric("WIND",data.wind.toString()+" km/h",windDirection(data.direction))
-                            Metric("UV INDEX",String.format(Locale.US,"%.1f",data.uv),"Daily maximum")
-                        }
-                        Row(Modifier.fillMaxWidth().padding(top=9.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                            Metric("SUNRISE",data.sunrise,"Local time")
-                            Metric("SUNSET",data.sunset,"Local time")
-                        }
-                    }
-                }
-                item { Text("Weather data by Open-Meteo",color=Color.White.copy(.65f),fontSize=11.sp) }
-            }
+@Composable private fun WeatherApp(w:Weather?,loading:Boolean,error:String?,refresh:()->Unit,locate:()->Unit,lat:Double,lon:Double) {
+    var map by remember{mutableStateOf(false)}
+    if(map){WeatherMap(w,lat,lon){map=false};return}
+    if(w==null){Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF173D65),Color(0xFF769BB3)))),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("🌦️",fontSize=64.sp);Text(if(loading)"Loading live weather…" else error ?: "Weather unavailable",color=Color.White);if(!loading)TextButton(onClick=refresh){Text("Retry",color=Color.White)}}};return}
+    val colors=when(w.code){0,1->listOf(Color(0xFF1764A0),Color(0xFF559BC2),Color(0xFFB8CBD2));in 95..99->listOf(Color(0xFF17263D),Color(0xFF344A66),Color(0xFF718395));in 51..82->listOf(Color(0xFF254C70),Color(0xFF527B99),Color(0xFFAABBC4));else->listOf(Color(0xFF355B7C),Color(0xFF7095AF),Color(0xFFB9C8D0))}
+    val anim=rememberInfiniteTransition(label="sky")
+    val drift by anim.animateFloat(0f,1f,infiniteRepeatable(tween(9000,easing=LinearEasing),RepeatMode.Reverse),label="drift")
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors,androidx.compose.ui.geometry.Offset(0f,drift*700),androidx.compose.ui.geometry.Offset(800f,1000f)))){
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+            item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(w.city,fontSize=27.sp,color=Color.White,fontWeight=FontWeight.Medium);Text("Live weather · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp)};Row{IconButton(onClick=locate){Icon(Icons.Default.LocationOn,null,tint=Color.White)};IconButton(onClick={map=true}){Icon(Icons.Default.Map,null,tint=Color.White)};IconButton(onClick=refresh){Icon(Icons.Default.Refresh,null,tint=Color.White)}}}}
+            item{Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(icon(w.code),fontSize=60.sp);Text(w.temp.toString()+"°",fontSize=94.sp,color=Color.White,fontWeight=FontWeight.Light);Text(w.desc,fontSize=23.sp,color=Color.White);Text("H:"+w.high+"°   L:"+w.low+"°",color=Color.White.copy(.9f))}}
+            item{Hourly(w.hours)}
+            item{TenDay(w.days)}
+            item{Details(w)}
+            item{Text("Forecast by Open-Meteo · Map © OpenStreetMap",color=Color.White.copy(.6f),fontSize=11.sp)}
         }
     }
 }
-@Composable private fun Glass(content:@Composable ColumnScope.()->Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White.copy(.16f),RoundedCornerShape(24.dp)).padding(17.dp),content=content)
+@Composable private fun Card(content:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxWidth().background(Color.White.copy(.15f),RoundedCornerShape(24.dp)).padding(16.dp),content=content)}
+@Composable private fun Hourly(hours:List<Hour>){
+    var mode by remember{mutableStateOf("Conditions")}
+    Card{
+        Text("HOURLY FORECAST",color=Color.White.copy(.8f),fontSize=12.sp,fontWeight=FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().padding(top=10.dp).background(Color.Black.copy(.14f),CircleShape).padding(3.dp)){
+            listOf("Conditions","Precipitation","Wind").forEach{m->TextButton(onClick={mode=m},modifier=Modifier.weight(1f),contentPadding=PaddingValues(2.dp),colors=ButtonDefaults.textButtonColors(containerColor=if(mode==m)Color.White.copy(.22f)else Color.Transparent)){Text(m,fontSize=10.sp,color=Color.White)}}
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top=14.dp),horizontalArrangement=Arrangement.spacedBy(20.dp)){
+            hours.forEachIndexed{i,h->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(if(i==0)"Now" else h.time,color=Color.White.copy(.8f),fontSize=12.sp);Text(if(mode=="Wind")"↗" else icon(h.code),fontSize=22.sp,modifier=Modifier.padding(vertical=7.dp));Text(when(mode){"Wind"->h.wind.toInt().toString();"Precipitation"->h.rain.toString()+"%";else->h.temp.toInt().toString()+"°"},color=Color.White,fontSize=16.sp)}}
+        }
+        Text(when(mode){"Wind"->"Wind speed · km/h";"Precipitation"->"Chance of precipitation";else->"Temperature · °C"},color=Color.White.copy(.7f),fontSize=11.sp,modifier=Modifier.padding(top=10.dp))
+        val values=hours.map{when(mode){"Wind"->it.wind;"Precipitation"->it.rain.toFloat();else->it.temp}}
+        Graph(values,if(mode=="Precipitation")100f else if(mode=="Wind")60f else null)
+    }
 }
-@Composable private fun RowScope.Metric(label:String,value:String,caption:String) {
-    Column(Modifier.weight(1f).background(Color.White.copy(.09f),RoundedCornerShape(16.dp)).padding(12.dp)) {
-        Text(label,color=Color.White.copy(.65f),fontSize=10.sp,fontWeight=FontWeight.Bold)
-        Text(value,color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=7.dp))
-        Text(caption,color=Color.White.copy(.65f),fontSize=11.sp)
+@Composable private fun TenDay(days:List<Day>){
+    var selected by remember{mutableIntStateOf(0)}
+    Card{
+        Text("10-DAY FORECAST",color=Color.White.copy(.8f),fontSize=12.sp,fontWeight=FontWeight.Bold)
+        days.forEachIndexed{i,d->
+            Row(Modifier.fillMaxWidth().background(if(selected==i)Color.White.copy(.1f)else Color.Transparent,RoundedCornerShape(10.dp)).padding(vertical=8.dp,horizontal=5.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(if(i==0)"Today" else d.date.takeLast(5),color=Color.White,modifier=Modifier.weight(1f))
+                Text(icon(d.code),modifier=Modifier.width(34.dp),fontSize=19.sp)
+                Text(d.low.toString()+"°",color=Color.White.copy(.7f),modifier=Modifier.width(34.dp))
+                Box(Modifier.weight(1f).height(5.dp).background(Color.White.copy(.2f),CircleShape)){Box(Modifier.fillMaxWidth(((d.high-d.low).coerceAtLeast(1)/40f).coerceIn(.12f,1f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0xFF75C9F5),Color(0xFFFFD36A))),CircleShape))}
+                Text(d.high.toString()+"°",color=Color.White,modifier=Modifier.width(36.dp))
+                TextButton(onClick={selected=i},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(22.dp)){Text("›",color=Color.White,fontSize=20.sp)}
+            }
+            if(selected==i)Text("Rain "+d.rain+"%  ·  UV "+String.format(Locale.US,"%.1f",d.uv)+"  ·  Sunrise "+fmt(d.sunrise)+"  ·  Sunset "+fmt(d.sunset),color=Color.White.copy(.8f),fontSize=10.sp,modifier=Modifier.padding(start=4.dp,bottom=7.dp))
+            if(i<days.lastIndex)HorizontalDivider(color=Color.White.copy(.12f))
+        }
+    }
+}
+@Composable private fun Details(w:Weather){
+    Card{
+        Text("WEATHER DETAILS",color=Color.White.copy(.8f),fontSize=12.sp,fontWeight=FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().padding(top=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("FEELS LIKE",w.feels.toString()+"°","Feels like",Modifier.weight(1f));Metric("HUMIDITY",w.humidity.toString()+"%","Relative humidity",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("WIND",w.wind.toString()+" km/h",direction(w.dir),Modifier.weight(1f));Metric("GUSTS",w.gust.toString()+" km/h","Wind gusts",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("UV INDEX",String.format(Locale.US,"%.1f",w.uv),uvLabel(w.uv),Modifier.weight(1f));Metric("VISIBILITY",String.format(Locale.US,"%.1f km",w.visibility),"Estimate",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("PRESSURE",w.pressure.toString()+" hPa","Sea-level",Modifier.weight(1f));Metric("SUNRISE",fmt(w.sunrise),"Local time",Modifier.weight(1f))}
+        Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("SUNSET",fmt(w.sunset),"Local time",Modifier.weight(1f));Metric("DAYLIGHT","☀","Sunrise to sunset",Modifier.weight(1f))}
+    }
+}
+private fun uvLabel(v:Double)=when{v<3->"Low";v<6->"Moderate";v<8->"High";v<11->"Very high";else->"Extreme"}
+@Composable private fun Metric(label:String,value:String,sub:String,modifier:Modifier){Column(modifier.background(Color.White.copy(.09f),RoundedCornerShape(16.dp)).padding(11.dp).heightIn(min=80.dp)){Text(label,color=Color.White.copy(.65f),fontSize=10.sp,fontWeight=FontWeight.Bold);Text(value,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=7.dp));Text(sub,color=Color.White.copy(.65f),fontSize=10.sp)}}
+@Composable private fun Graph(values:List<Float>,fixedMax:Float?){if(values.size<2)return;val min=if(fixedMax==null)(values.minOrNull()?:0f)-2 else 0f;val max=fixedMax ?: (values.maxOrNull()?:1f)+2;Canvas(Modifier.fillMaxWidth().height(75.dp).padding(top=10.dp)){val pts=values.mapIndexed{i,v->androidx.compose.ui.geometry.Offset(i*size.width/(values.size-1),size.height-((v-min)/(max-min).coerceAtLeast(1f)).coerceIn(0f,1f)*size.height)};val p=Path().apply{moveTo(pts.first().x,pts.first().y);pts.drop(1).forEach{lineTo(it.x,it.y)}};drawPath(p,Color(0xFFBCE9FF),style=Stroke(3.dp.toPx(),cap=StrokeCap.Round));pts.forEach{drawCircle(Color.White,3.dp.toPx(),it)}}}
+
+@Composable private fun WeatherMap(w:Weather?,lat:Double,lon:Double,close:()->Unit){
+    var layer by remember{mutableStateOf("Rain")}
+    Column(Modifier.fillMaxSize().background(Color(0xFF101C2B))){
+        Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=close){Icon(Icons.Default.Close,null,tint=Color.White)};Text("Weather map",fontSize=20.sp,color=Color.White,fontWeight=FontWeight.SemiBold)}
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("Rain","Temperature","Wind").forEach{FilterChip(selected=layer==it,onClick={layer=it},label={Text(it)},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White,selectedLabelColor=Color.White,selectedContainerColor=Color(0xFF376F99))) }}
+        AndroidView(Modifier.weight(1f).fillMaxWidth(),factory={ctx->WebView(ctx).apply{
+            settings.javaScriptEnabled=true;webViewClient=WebViewClient()
+            val temp=w?.temp?:0;val wind=w?.wind?:0;val dir=w?.dir?:0
+            val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body style="margin:0"><div id="map" style="height:100vh;width:100vw"></div><script>
+            const map=L.map('map').setView([$lat,$lon],6);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);L.marker([$lat,$lon]).addTo(map).bindPopup('Your location').openPopup();
+            if('$layer'==='Rain'){fetch('https://api.rainviewer.com/public/weather-maps.json').then(r=>r.json()).then(j=>{let a=j.radar.past||[];if(a.length){let f=a[a.length-1];L.tileLayer(j.host+'/v2/radar/'+f.time+'/256/{z}/{x}/{y}/2/1_1.png',{opacity:.65}).addTo(map)}})}
+            else{L.popup().setLatLng([$lat,$lon]).setContent('$temp °C · $wind km/h wind · direction $dir°').openOn(map)}
+            </script></body></html>"""
+            loadDataWithBaseURL("https://local.weather/",html,"text/html","UTF-8",null)
+        }})
+        Text(if(layer=="Rain")"Live precipitation radar · RainViewer" else "Local reading at your location · Open-Meteo",color=Color.White.copy(.7f),fontSize=12.sp,modifier=Modifier.padding(12.dp))
     }
 }
