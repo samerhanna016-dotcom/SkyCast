@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
         val providers=runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
         val last=runCatching { providers.mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
         if(last!=null && System.currentTimeMillis()-last.time<30*60*1000L) {
-            lat=last.latitude;lon=last.longitude;loadWeather();return
+            lat=last.latitude;lon=last.longitude;saveLocation();loadWeather();return
         }
         loading=true
         error=null
@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 if(received)return
                 received=true
                 lat=location.latitude;lon=location.longitude
+                saveLocation()
                 runCatching { manager.removeUpdates(this) }
                 loadWeather()
             }
@@ -124,6 +125,10 @@ class MainActivity : ComponentActivity() {
                 if(!received){runCatching { manager.removeUpdates(listener) };loading=false;if(!hasSavedLocation)error="Couldn't get your location. Check that GPS and location services are enabled."}
             },20000L)
         }
+    }
+    private fun saveLocation() {
+        hasSavedLocation=true
+        getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("lat",lat.toString()).putString("lon",lon.toString()).apply()
     }
     private fun loadWeather() {
         loading=true;error=null
