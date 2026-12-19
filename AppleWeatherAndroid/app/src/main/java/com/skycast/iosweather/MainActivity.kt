@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
         val a=lat;val b=lon
         getSharedPreferences("weather_location",Context.MODE_PRIVATE).edit().putString("lat",a.toString()).putString("lon",b.toString()).apply()
         lifecycleScope.launch {
-            try { weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)} }
+            try { weather=withContext(Dispatchers.IO){WeatherApi.fetch(this@MainActivity,a,b)}; loadAlerts() }
             catch(e:Exception){error=e.message ?: "Network error. Please try again."}
             finally {loading=false}
         }
